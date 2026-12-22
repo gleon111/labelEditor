@@ -346,6 +346,25 @@ dialog .acts select{width:auto}
     codes.push(sum % 103); codes.push(106);
     return codes;
   }
+  /* Code 128 ZPL (modo N): ">" introduce un codice di invocazione (>0 = ">", >; >: >9 = inizio, >5 >6 >7 = cambio subset, >8 = FNC1...).
+     raw128: i dati sono già scritti con questi codici e vanno lasciati come sono. Progetti vecchi senza il campo: si riconoscono dal codice di inizio. */
+  function isRaw128(o) { return o.sym === 'code128' && !o.auto && (o.raw128 == null ? /^>[9:;]/.test(String(o.data)) : !!o.raw128); }
+  function c128raw(data) {
+    data = String(data); let set = 'B', i = 0, text = ''; const m = /^>([9:;])/.exec(data);
+    if (m) { set = { '9': 'A', ':': 'B', ';': 'C' }[m[1]]; i = 2; }
+    const codes = [{ A: 103, B: 104, C: 105 }[set]], LIT = { '0': [30, '>'], '<': [62, '^'], '=': [94, '~'], '1': [95, ''], '2': [96, ''], '3': [97, ''], '8': [102, ''] }, SW = { '5': [99, 'C'], '6': [100, 'B'], '7': [101, 'A'] };
+    while (i < data.length) {
+      if (data[i] === '>' && i + 1 < data.length) {
+        const k = data[i + 1]; i += 2;
+        if (SW[k]) { codes.push(SW[k][0]); set = SW[k][1]; } else if (LIT[k] && (set !== 'C' || k === '8')) { codes.push(LIT[k][0]); text += LIT[k][1]; }
+        continue;
+      }
+      if (set === 'C') { const d = data.substr(i, 2); if (/^\d\d$/.test(d)) { codes.push(+d); text += d; i += 2; } else { codes.push(100); set = 'B'; } continue; }
+      const c = data.charCodeAt(i); codes.push(set === 'A' && c < 32 ? c + 64 : c >= 32 && c <= 127 ? c - 32 : 31); text += data[i++];
+    }
+    let sum = codes[0]; for (let k = 1; k < codes.length; k++) sum += k * codes[k];
+    codes.push(sum % 103, 106); return { codes, text };
+  }
   const C39 = {"0":"nnnwwnwnn","1":"wnnwnnnnw","2":"nnwwnnnnw","3":"wnwwnnnnn","4":"nnnwwnnnw","5":"wnnwwnnnn","6":"nnwwwnnnn","7":"nnnwnnwnw","8":"wnnwnnwnn","9":"nnwwnnwnn","A":"wnnnnwnnw","B":"nnwnnwnnw","C":"wnwnnwnnn","D":"nnnnwwnnw","E":"wnnnwwnnn","F":"nnwnwwnnn","G":"nnnnnwwnw","H":"wnnnnwwnn","I":"nnwnnwwnn","J":"nnnnwwwnn","K":"wnnnnnnww","L":"nnwnnnnww","M":"wnwnnnnwn","N":"nnnnwnnww","O":"wnnnwnnwn","P":"nnwnwnnwn","Q":"nnnnnnwww","R":"wnnnnnwwn","S":"nnwnnnwwn","T":"nnnnwnwwn","U":"wwnnnnnnw","V":"nwwnnnnnw","W":"wwwnnnnnn","X":"nwnnwnnnw","Y":"wwnnwnnnn","Z":"nwwnwnnnn","-":"nwnnnnwnw",".":"wwnnnnwnn"," ":"nwwnnnwnn","$":"nwnwnwnnn","/":"nwnwnnnwn","+":"nwnnnwnwn","%":"nnnwnwnwn","*":"nwnnwnwnn"};
   const ITF = ['nnwwn', 'wnnnw', 'nwnnw', 'wwnnn', 'nnwnw', 'wnwnn', 'nwwnn', 'nnnww', 'wnnwn', 'nwnwn'];
   function itfDigits(data) { let d = String(data).replace(/\D/g, ''); if (d.length % 2) d = '0' + d; return d || '00'; }
@@ -363,7 +382,7 @@ dialog .acts select{width:auto}
       for (let i = 0; i < d.length; i += 2) { const a = ITF[+d[i]], b = ITF[+d[i + 1]]; for (let k = 0; k < 5; k++) { out.push(a[k] === 'w' ? w : n); out.push(b[k] === 'w' ? w : n); } }
       out.push(w, n, n);
     } else {
-      for (const c of c128codes(o.data, o.auto)) for (const d of C128[c]) out.push(+d * n);
+      for (const c of isRaw128(o) ? c128raw(o.data).codes : c128codes(o.data, o.auto)) for (const d of C128[c]) out.push(+d * n);
     }
     let total = 0; for (const v of out) total += v;
     return { w: out, total };
@@ -564,7 +583,8 @@ dialog .acts select{width:auto}
         if (o.sym === 'code39') spec = '^BY' + m + ',' + (wideDots(o, dp) / m).toFixed(1) + '^B3' + z + ',N,' + h + ',' + f + ',N';
         else if (o.sym === 'itf') spec = '^BY' + m + ',' + (wideDots(o, dp) / m).toFixed(1) + '^B2' + z + ',' + h + ',' + f + ',N,N';
         else spec = '^BY' + m + '^BC' + z + ',' + h + ',' + f + ',N,N' + (o.auto ? ',A' : '');
-        L.push('^FO' + X + ',' + Y + spec + zplEsc(o.sym === 'code39' ? String(o.data).toUpperCase() : o.data) + '^FS');
+        L.push('^FO' + X + ',' + Y + spec + zplEsc(o.sym === 'code39' ? String(o.data).toUpperCase() : o.sym === 'code128' && !o.auto && !isRaw128(o) ? String(o.data).replace(/>/g, '>0') : o.data) + '^FS');
+        if (o.sym === 'code128' && o.auto && /[>]/.test(o.data)) warn.push('Code 128 con «Compatta le cifre» e il carattere ">" nei dati: caso non verificato su stampante. Togli la compattazione oppure prova a leggere il codice stampato.');
       } else if (o.type === 'qr') {
         const m = Math.min(100, modDots(o, dp));
         L.push('^FO' + X + ',' + Math.max(0, Y - 10) + '^BQN,2,' + m + zplEsc((o.ec || 'M') + 'A,' + o.data) + '^FS');
@@ -641,7 +661,14 @@ dialog .acts select{width:auto}
       } else if (o.type === 'barcode') {
         const n = modDots(o, dp), t = { code128: 'e', code39: 'a', itf: 'd' }[o.sym] || 'e';
         const w = o.sym === 'code128' ? n * 2 : wideDots(o, dp);
-        rec.push(R2D[r] + (o.hr ? t.toUpperCase() : t) + ch(w) + ch(n) + p3(o.h) + pos(corner(b, r)) + (o.sym === 'code39' ? String(o.data).toUpperCase() : o.sym === 'itf' ? itfDigits(o.data) : o.data));
+        if (o.sym === 'code128') {
+          /* in DPL il primo carattere A/B/C dei dati sceglie il subset e non viene codificato: va sempre scritto */
+          const plain = isRaw128(o) ? c128raw(o.data).text : String(o.data), c = !!o.auto && /^(\d\d)+$/.test(plain), ob = Object.assign({}, o, { data: plain, auto: c, raw128: false });
+          if (isRaw128(o)) warn.push('Code 128 "' + o.data + '": i codici di subset Zebra non valgono in DPL. Viene inviato "' + plain + '" in subset B; eventuali FNC1 vanno persi.');
+          if (o.auto && !c) warn.push('Code 128 "' + plain + '": in DPL la compattazione vale solo per un numero pari di sole cifre. Viene stampato in subset B, più largo.');
+          if (/&/.test(plain)) warn.push('Code 128 "' + plain + '": in DPL "&" introduce un codice funzione. Il codice stampato può essere diverso dai dati.');
+          rec.push(R2D[r] + (o.hr ? 'E' : 'e') + ch(w) + ch(n) + p3(o.h) + pos(corner(bbox(ob, dp), r)) + (c ? 'C' : 'B') + plain);
+        } else rec.push(R2D[r] + (o.hr ? t.toUpperCase() : t) + ch(w) + ch(n) + p3(o.h) + pos(corner(b, r)) + (o.sym === 'code39' ? String(o.data).toUpperCase() : o.sym === 'itf' ? itfDigits(o.data) : o.data));
       } else if (o.type === 'qr') {
         const m = ch(modDots(o, dp)); rec.push('1W1d' + m + m + '000' + pos(corner(b, 0)) + o.data); rec.push('');
         if (o.ec && o.ec !== 'M') warn.push('QR su Datamax: il formato automatico (W1d) usa sempre correzione M.');
@@ -742,15 +769,25 @@ dialog .acts select{width:auto}
       if (line.length <= max) { out.push(line); continue; }
       if (/^~DG/.test(line)) { const c = line.indexOf(',', line.indexOf(',', line.indexOf(',') + 1) + 1); /* dati dopo la 3ª virgola */ out.push(...splitKeep(line.slice(0, c + 1), line.slice(c + 1), max)); continue; }
       /* altrimenti: separa in comandi (^XX o ~XX) e impacchetta */
-      const parts = line.split(/(?=\^)/); let cur = '';
+      /* ^FH^FD...^FS resta sempre unito: se il gestionale riempie le righe di spazi, uno spazio tra dati e ^FS
+         entrerebbe nel codice a barre e uno dopo ^FH diventerebbe il carattere di escape */
+      const parts = line.match(/(?:\^FH)?\^FD[^\^]*(?:\^FS)?|\^[^\^]*|^[^\^]+/g) || []; let cur = '', prev = [];
       for (let p of parts) {
-        if ((cur + p).length <= max) { cur += p; continue; }
-        if (cur) { out.push(cur); cur = ''; }
-        if (p.length <= max) { cur = p; continue; }
+        if ((cur + p).length <= max) { cur += p; prev.push(p); continue; }
+        const fd = p.search(/\^FD/);
+        if (cur && !(fd >= 0 && p.length > max)) { out.push(cur); prev = []; }
+        cur = '';
+        if (p.length <= max) { cur = p; prev = [p]; continue; }
         /* comando singolo più lungo del limite: ^GFA (dati dopo 4ª virgola) oppure ^FD lungo */
         if (/^\^GF/.test(p)) { let c = -1; for (let k = 0; k < 4; k++) c = p.indexOf(',', c + 1); const head = p.slice(0, c + 1); out.push(...splitKeep(head, p.slice(c + 1), max)); continue; }
-        const fd = p.search(/\^FD/);
-        if (fd >= 0) { const head = p.slice(0, fd + 3); out.push(...splitKeep(head, p.slice(fd + 3), max)); continue; }
+        if (fd >= 0) {
+          /* dato più lungo di una riga: le righe intermedie sono sempre piene (nessun riempimento). Se il taglio cadesse
+             dentro ^FS, porto sulla stessa riga i comandi che precedono il campo: i dati non si toccano */
+          while ((p.length % max === 1 || p.length % max === 2) && prev.length) p = prev.pop() + p;
+          if (prev.length) out.push(prev.join(''));
+          prev = [];
+          out.push(...splitKeep('', p, max)); continue;
+        }
         out.push(...splitKeep('', p, max));
       }
       if (cur) out.push(cur);
@@ -778,7 +815,7 @@ dialog .acts select{width:auto}
         const bad = r.code.split(/\r?\n/).filter(l => l.length > max).length;
         if (bad) r.warnings.push(bad + ' righe DPL superano ' + max + ' caratteri: in DPL un record non si può spezzare (l\'a capo termina il record). Riduci testo o dati.');
       } else {
-        const long = (r.code.match(/\^FD[^\^\n]*/g) || []).filter(x => x.length > max).length;
+        const long = (r.code.match(/(?:\^FH)?\^FD[^\^\n]*\^FS/g) || []).filter(x => x.length > max).length;
         if (long) r.warnings.push(long + ' campo/i di testo o barcode superano ' + max + ' caratteri e vengono spezzati a metà dato: funziona se il gestionale unisce le righe senza aggiungere nulla, altrimenti accorcia il dato.');
         r.code = wrapZPL(r.code, max);
       }
@@ -852,7 +889,8 @@ dialog .acts select{width:auto}
               const b = f.bc, rot = Z2R[(b.o || 'N').toUpperCase()[0]] || 0;
               if (b.sym === 'qr') { const mq = /^([HQML])[AM],/.exec(f.data); const o = { id: nid(), type: 'qr', data: mq ? f.data.slice(3) : f.data, ec: mq ? mq[1] : 'M', mod: r2(b.mag / dp) }; const s = natural(o, dp).w; f.pos = f.pos ? [f.pos[0], f.pos[1] + (f.ft ? 0 : 10)] : [0, 10]; place(o, s, s, 0, false); }
               else if (b.sym === 'dm') { const o = { id: nid(), type: 'dm', data: f.data, mod: r2(b.mag / dp) }; const s = natural(o, dp).w; place(o, s, s, 0, false); }
-              else { const o = { id: nid(), type: 'barcode', sym: b.sym, data: f.data, h: r2(mm(b.h)), mod: r2(by.m / dp), ratio: by.r, hr: b.hr, auto: !!b.auto, rot }; const n = natural(o, dp); place(o, n.w, n.h, rot, false); }
+              else { const o = { id: nid(), type: 'barcode', sym: b.sym, data: f.data, h: r2(mm(b.h)), mod: r2(by.m / dp), ratio: by.r, hr: b.hr, auto: !!b.auto, rot };
+                if (b.sym === 'code128' && !b.auto) { const s = f.data.replace(/^>:/, ''); o.raw128 = />(?!0)/.test(s); if (!o.raw128) o.data = s.replace(/>0/g, '>'); } const n = natural(o, dp); place(o, n.w, n.h, rot, false); }
             } else if (f.data.trim().length) {
               const ft = f.font || { o: fw, h: cf.h, w: cf.w }, rot = Z2R[ft.o] || 0;
               const o = { id: nid(), type: 'text', text: f.data.replace(/\s+$/, ''), h: r2(mm(ft.h)), wf: ft.w ? Math.round(ft.w / ft.h * 100) : 100, rot };
@@ -936,7 +974,9 @@ dialog .acts select{width:auto}
           const sym = { A: 'code39', E: 'code128', D: 'itf' }[t.toUpperCase()];
           if (!sym) { warn.push('Riga ' + (li + 1) + ': barcode tipo "' + t + '" non supportato.'); continue; }
           const W = cv(ln[2]), N = cv(ln[3]) || 1, h = val(ln.substr(4, 3)), row = val(ln.substr(7, 4)), col = val(ln.substr(11, 4));
-          items.push({ o: { type: 'barcode', sym, data: ln.slice(15), h: r2(h), mod: r2(N / dp), ratio: sym === 'code128' ? 3 : Math.round(W / N * 10) / 10 || 3, hr: t === t.toUpperCase(), auto: false, rot }, row, col, rot });
+          let data = ln.slice(15), autoC = false;
+          if (sym === 'code128') { const s = /^[ABC]/.exec(data); if (s) { data = data.slice(1); autoC = s[0] === 'C' && /^(\d\d)+$/.test(data); if (s[0] !== 'B') warn.push('Riga ' + (li + 1) + ': Code 128, la "' + s[0] + '" iniziale è la scelta del subset e non fa parte dei dati.'); } }
+          items.push({ o: { type: 'barcode', sym, data, h: r2(h), mod: r2(N / dp), ratio: sym === 'code128' ? 3 : Math.round(W / N * 10) / 10 || 3, hr: t === t.toUpperCase(), auto: autoC, rot, ...(sym === 'code128' ? { raw128: false } : {}) }, row, col, rot });
         }
       } catch (e) { warn.push('Riga ' + (li + 1) + ' non interpretata.'); }
     }
@@ -971,7 +1011,7 @@ dialog .acts select{width:auto}
 
   function detect(src) { return /\^XA/i.test(src) ? 'zpl' : /^[~\x02]L\s*$/m.test(src) ? 'dpl' : null; }
 
-  const api = { zbmMult, ZBM, isBold, trimBox, areaAvg, imageBits, wrapZPL, TARGETS, dpmmOf, defaultOpts, newDoc, textUnits, c128codes, bars, modDots, wideDots, matrix2D, setProvider2D, natural, rotOf, bbox, corner, baselinePt,
+  const api = { isRaw128, zbmMult, ZBM, isBold, trimBox, areaAvg, imageBits, wrapZPL, TARGETS, dpmmOf, defaultOpts, newDoc, textUnits, c128codes, bars, modDots, wideDots, matrix2D, setProvider2D, natural, rotOf, bbox, corner, baselinePt,
     zplCompress, zplDecompress, decodeGraphic, rasterShape, genZPL, genDPL, generate, parseZPL, parseDPL, detect, nid, ZPL_HEADER, DPL_HEADERS, dplHeaderFor, C128, BASE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);
@@ -1147,7 +1187,7 @@ dialog .acts select{width:auto}
   const SYMS = [['code128', 'Code 128'], ['code39', 'Code 39'], ['itf', 'Interleaved 2 of 5']];
   const FIELDS = {
     text: [['text', 'Testo', 'text'], ['h', 'Altezza carattere (mm)', 'num', 0.1], ['wf', 'Larghezza carattere (%)', 'num', 5], ['bold', 'Grassetto (Zebra: font 0 è già grassetto · Datamax: doppia stampa)', 'chk']],
-    barcode: [['sym', 'Simbologia', 'sel', SYMS], ['data', 'Dati', 'text'], ['h', 'Altezza barre (mm)', 'num', 0.5], ['mod', 'Barra stretta (mm)', 'num', 0.05], ['ratio', 'Rapporto larga/stretta', 'num', 0.1, o => o.sym !== 'code128'], ['hr', 'Testo in chiaro sotto le barre', 'chk'], ['auto', 'Compatta le cifre (subset C automatico)', 'chk', o => o.sym === 'code128']],
+    barcode: [['sym', 'Simbologia', 'sel', SYMS], ['data', 'Dati', 'text'], ['h', 'Altezza barre (mm)', 'num', 0.5], ['mod', 'Barra stretta (mm)', 'num', 0.05], ['ratio', 'Rapporto larga/stretta', 'num', 0.1, o => o.sym !== 'code128'], ['hr', 'Testo in chiaro sotto le barre', 'chk'], ['auto', 'Compatta le cifre (subset C automatico)', 'chk', null, o => o.sym === 'code128'], ['raw128', 'I dati contengono codici di subset Zebra (>; >5 >6 …)', 'chk', null, o => o.sym === 'code128' && !o.auto]],
     qr: [['data', 'Dati', 'text'], ['mod', 'Lato modulo (mm)', 'num', 0.05], ['ec', 'Correzione errori', 'sel', [['L', 'L · 7%'], ['M', 'M · 15%'], ['Q', 'Q · 25%'], ['H', 'H · 30%']]]],
     dm: [['data', 'Dati', 'text'], ['mod', 'Lato modulo (mm)', 'num', 0.05]],
     box: [['w', 'Larghezza (mm)', 'num', 0.5], ['h', 'Altezza (mm)', 'num', 0.5], ['t', 'Spessore bordo (mm)', 'num', 0.1, o => !o.fill], ['rad', 'Angoli arrotondati (0 vivi, 8 massimo)', 'num', 1], ['fill', 'Pieno (linea o blocco nero)', 'chk']],
@@ -1178,7 +1218,7 @@ dialog .acts select{width:auto}
     const o = cur(), P = $('props'); let h = '';
     if (o) {
       h += '<h2>' + NAMES[o.type] + '</h2>';
-      for (const f of FIELDS[o.type]) if (!f[4] || f[4](o)) h += field(f[0], f[1], f[2], f[3], f[0] === 'bold' ? C.isBold(o, lang()) : o[f[0]]);
+      for (const f of FIELDS[o.type]) if (!f[4] || f[4](o)) h += field(f[0], f[1], f[2], f[3], f[0] === 'bold' ? C.isBold(o, lang()) : f[0] === 'raw128' ? C.isRaw128(o) : o[f[0]]);
       h += '<div class="row">' + field('x', 'X (mm)', 'num', 0.1, o.x) + field('y', 'Y (mm)', 'num', 0.1, o.y) + '</div>';
       if (o.type === 'text' || o.type === 'barcode' || o.type === 'image') h += field('rot', 'Rotazione', 'sel', [[0, '0° normale'], [90, '90° (legge verso il basso)'], [180, '180° capovolto'], [270, '270° (legge verso l\'alto)']], o.rot || 0);
       h += '<div class="note" id="pnote">' + esc(note(o)) + '</div>';
@@ -1224,7 +1264,7 @@ dialog .acts select{width:auto}
     else o[k] = v;
     if (o.type === 'ellipse' && o.circ && (k === 'w' || k === 'h' || k === 'circ')) { if (k === 'h') o.w = o.h; else o.h = o.w; }
     if (k === 'trim' && o.type === 'image') { const b0 = C.bbox(o, dp()); syncAspect(o); }
-    if (k === 'sym' || k === 'fill' || k === 'rot' || k === 'circ' || k === 'trim') renderProps(); else refreshVals();
+    if (k === 'sym' || k === 'auto' || k === 'fill' || k === 'rot' || k === 'circ' || k === 'trim') renderProps(); else refreshVals();
     draw(); commitSoon();
   });
   let ct = 0; function commitSoon() { refreshCode(); clearTimeout(ct); ct = setTimeout(commit, 400); }
@@ -1250,7 +1290,7 @@ dialog .acts select{width:auto}
   function add(type) {
     const cx = doc.label.w / 2, cy = doc.label.h / 2; let o;
     if (type === 'text') o = { type, text: 'Testo', h: 4, wf: 100, rot: 0 };
-    else if (type === 'barcode') o = { type, sym: 'code128', data: '12345678', h: 12, mod: 0.25, ratio: 3, hr: false, auto: false, rot: 0 };
+    else if (type === 'barcode') o = { type, sym: 'code128', data: '12345678', h: 12, mod: 0.25, ratio: 3, hr: false, auto: false, raw128: false, rot: 0 };
     else if (type === 'qr') o = { type, data: 'https://esempio.it/12345', mod: 0.5, ec: 'M' };
     else if (type === 'dm') o = { type, data: '12345678', mod: 0.5 };
     else if (type === 'box') o = { type: 'box', w: 40, h: 20, t: 0.4, fill: false, rad: 0 };
@@ -1513,14 +1553,15 @@ dialog .acts select{width:auto}
     const C128 = Core.C128, codes = []; let set = 'B', i = 0;
     const m = /^>([9:;])/.exec(data);
     if (m) { set = { '9': 'A', ':': 'B', ';': 'C' }[m[1]]; data = data.slice(2); }
-    else if (mode === 'A' || mode === 'U' || mode === 'D') return Core.bars({ sym: 'code128', data: String(data).replace(/>[0-9:;]/g, ''), auto: true, mod }, 1).w.map(v => v);
+    else if (mode === 'A') return Core.bars({ sym: 'code128', data: String(data), auto: true, mod }, 1).w; /* modo A: i codici > non vengono interpretati (come il riferimento) */
+    else if (mode === 'U' || mode === 'D') return Core.bars({ sym: 'code128', data: String(data).replace(/>[0-9:;]/g, ''), auto: true, mod }, 1).w.map(v => v);
     codes.push({ A: 103, B: 104, C: 105 }[set]);
     const val = ch => { const c = ch.charCodeAt(0); return set === 'A' ? (c < 32 ? c + 64 : c - 32) : (c >= 32 && c <= 127 ? c - 32 : 31); };
     while (i < data.length) {
       if (data[i] === '>' && i + 1 < data.length) {
         const k = data[i + 1]; i += 2;
         if (k === '5') { codes.push(99); set = 'C'; } else if (k === '6') { codes.push(100); set = 'B'; } else if (k === '7') { codes.push(101); set = 'A'; }
-        else if (k === '8') codes.push(102); else if (k === '0') codes.push(set === 'C' ? 0 : 98);
+        else if (k === '8') codes.push(102); else if (set !== 'C') { const v = { '0': 30, '<': 62, '=': 94, '1': 95, '2': 96, '3': 97 }[k]; if (v != null) codes.push(v); }
         continue;
       }
       if (set === 'C') { if (/\d\d/.test(data.substr(i, 2))) { codes.push(+data.substr(i, 2)); i += 2; } else { codes.push(100); set = 'B'; } continue; }
@@ -1531,6 +1572,11 @@ dialog .acts select{width:auto}
     const out = []; for (const c of codes) for (const d of C128[c]) out.push(+d * mod);
     return out;
   }
+  /* testo in chiaro di un Code 128 ZPL */
+  const code128Text = (d, mode) => mode === 'A' ? d : d.replace(/>([0-9:;<=])/g, (m, k) => ({ '0': '>', '<': '^', '=': '~' }[k] || ''));
+  /* DPL: il primo carattere A/B/C sceglie il subset (predefinito B) e non è un dato; ">" è un carattere qualsiasi */
+  function dpl128(data) { const m = /^[ABC]/.exec(data); return { set: m ? m[0] : 'B', text: m ? data.slice(1) : data }; }
+  const dpl128Widths = (data, mod) => { const d = dpl128(data); return code128Widths({ A: '>9', B: '>:', C: '>;' }[d.set] + d.text.replace(/>/g, '>0'), 'N', mod); };
   function barsRow(widths) { /* da larghezze alternate (barra, spazio...) a righe di bit */
     let total = 0; for (const v of widths) total += v; const row = new Uint8Array(total); let x = 0, bar = 1;
     for (const v of widths) { if (bar) row.fill(1, x, x + v); x += v; bar ^= 1; }
@@ -1771,7 +1817,7 @@ dialog .acts select{width:auto}
     const row = barsRow(widths), W = row.length, H = Math.max(1, Math.round(op.h)), hrC = 10 * mod, pre = op.hr && op.above ? Math.round(12.5 * mod) : 0, post = op.hr && !op.above ? hrC : 0, T = pre + H + post, d = new Uint8Array(W * T);
     for (let y = 0; y < H; y++) d.set(row, (pre + y) * W);
     if (op.hr) { /* testo in chiaro: font 0 alto/largo 10 moduli; sotto le barre a 2,5 moduli, sopra a 5 moduli (come il riferimento) */
-      const fs = zebraFont('0', hrC, hrC), txt = op.sym === 'code128' ? op.data.replace(/>[0-9:;]/g, '') : op.data, tw = lineMetrics(fs, txt), cw = Math.max(W, tw) + 4, ch = hrC + 8;
+      const fs = zebraFont('0', hrC, hrC), txt = op.sym === 'code128' ? code128Text(op.data, op.mode) : op.data, tw = lineMetrics(fs, txt), cw = Math.max(W, tw) + 4, ch = hrC + 8;
       const c = mkCanvas(cw, ch), ctx = c.getContext('2d', { willReadFrequently: true }); ctx.fillStyle = '#000';
       const baseY = op.above ? pre - 5 * mod : hrC; drawLine(ctx, fs, txt, Math.round((W - tw) / 2), Math.round(baseY));
       const ink = inkOf(c, cw, ch), y0 = op.above ? 0 : pre + H;
@@ -1894,7 +1940,8 @@ dialog .acts select{width:auto}
         else { const d = DPL_FONT[r.font] || DPL_FONT[2]; const cap = d[0] * r.hm * 0.72, adv = d[1] * r.wm, px = cap / MONO.cap; r.fs = { family: 'SimMono', fixed: true, adv, px, sx: adv / (MONO.adv * px), cap, capTop: 0, cellH: d[0] * r.hm }; h = d[0] * r.hm; r.cap = cap; }
         w = lineMetrics(r.fs, r.text); r.w = w; r.h = h; r.desc = h - r.cap; base = r.cap + (h - r.cap - 0.25 * h > 0 ? 0 : 0);
       } else if (r.k === 'bc') {
-        const mod = r.narrow; let widths; try { widths = r.sym === 'code128' ? code128Widths(r.data, 'N', mod) : Core.bars({ sym: r.sym, data: r.data, mod, ratio: Math.max(2, r.wide / mod) }, 1).w; } catch (e) { widths = [mod]; }
+        const mod = r.narrow; let widths; try { widths = r.sym === 'code128' ? dpl128Widths(r.data, mod) : Core.bars({ sym: r.sym, data: r.data, mod, ratio: Math.max(2, r.wide / mod) }, 1).w; } catch (e) { widths = [mod]; }
+        if (r.sym === 'code128' && /&[A-Za-z]/.test(r.data)) warn.push('Code 128 "' + r.data + '": "&" introduce un codice funzione DPL, qui disegnato come testo.');
         r.row2 = barsRow(widths); w = r.row2.length; h = Math.round(mmDots(r.h)); r.w = w; r.h = h;
         if (r.hr) { r.hrH = 10 * mod; }
       } else if (r.k === 'qr' || r.k === 'dm') { const mat = Core.matrix2D({ type: r.k, data: r.data, ec: 'M' }); r.mat = mat; w = h = (mat && mat.n ? mat.n : 21) * Math.max(1, r.mod); r.w = w; r.h = h; }
@@ -1942,7 +1989,7 @@ dialog .acts select{width:auto}
       } else if (r.k === 'bc') {
         const mod = r.narrow, w = r.row2.length, h = r.h, hrH = r.hr ? 10 * mod : 0, d = new Uint8Array(w * (h + hrH));
         for (let y = 0; y < h; y++) d.set(r.row2, y * w);
-        if (r.hr) { const fs = zebraFont('0', 10 * mod, 10 * mod), txt = r.data, tw = lineMetrics(fs, txt), cw = Math.max(w, tw) + 4, c = mkCanvas(cw, hrH + 4), ctx = c.getContext('2d', { willReadFrequently: true }); drawLine(ctx, fs, txt, Math.round((w - tw) / 2), Math.round(hrH)); const ink = inkOf(c, cw, hrH + 4); for (let y = 0; y < hrH; y++) for (let x = 0; x < w; x++) if (ink[y * cw + x]) d[(h + y) * w + x] = 1; }
+        if (r.hr) { const fs = zebraFont('0', 10 * mod, 10 * mod), txt = r.sym === 'code128' ? dpl128(r.data).text : r.data, tw = lineMetrics(fs, txt), cw = Math.max(w, tw) + 4, c = mkCanvas(cw, hrH + 4), ctx = c.getContext('2d', { willReadFrequently: true }); drawLine(ctx, fs, txt, Math.round((w - tw) / 2), Math.round(hrH)); const ink = inkOf(c, cw, hrH + 4); for (let y = 0; y < hrH; y++) for (let x = 0; x < w; x++) if (ink[y * cw + x]) d[(h + y) * w + x] = 1; }
         /* DPL: il testo leggibile sta sotto le barre; l'ancora è la base delle barre */
         blitUpright(d, w, h + hrH, r, 0, h);
       } else if (r.k === 'qr' || r.k === 'dm') {

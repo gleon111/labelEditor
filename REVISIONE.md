@@ -1,6 +1,13 @@
 # Revisione di `index.html` (sezione 10 dell'handoff)
 
-22 dicembre 2026. `index.html` **non è stato modificato**: le correzioni cambiano ciò che si stampa e vanno decise prima.
+22 dicembre 2026.
+
+**Aggiornamento: A1, A2, A3 e C4 sono corretti in `index.html`.** Le tabelle descrivono lo stato prima della correzione; tutto il resto è ancora aperto.
+
+- **A1/C4:** ogni Code 128 DPL ora inizia con `B` (o `C` se «Compatta le cifre» è attivo e i dati sono un numero pari di sole cifre). Import e simulatore applicano la stessa regola. Avviso se i dati contengono `&`. **La regola viene da estratti del manuale: prima della produzione va letto con uno scanner un codice stampato sulla Citizen.**
+- **A2:** `>` viene scritto `>0`. I codici di subset (`>;`, `>5`…) importati da script esistenti restano intatti; nell'editor c'è una casella per scriverli a mano. Con «Compatta le cifre» il `>` resta com'è, con un avviso.
+- **A3:** `^FH^FD…^FS` resta unito. Un dato più lungo di una riga viene ancora spezzato (con avviso), ma su righe piene e mai dentro `^FS`.
+- L'export dei tre esempi è identico, carattere per carattere, a prima delle correzioni.
 I codici (A1, B1…) sono gli stessi usati in `test/revisione.test.js`.
 
 **Come leggere le fonti**
@@ -48,7 +55,7 @@ I codici (A1, B1…) sono gli stessi usati in `test/revisione.test.js`.
 
 ## D. Test
 
-`test/revisione.test.js`: 49 prove, **20 passano**, 29 sono difetti aperti marcati `todo` (falliscono senza bloccare la suite).
+`test/revisione.test.js`: 52 prove, **28 passano**, 24 sono difetti aperti marcati `todo` (falliscono senza bloccare la suite).
 
 ```
 cd test && npm install && npm test
@@ -58,7 +65,7 @@ Serve Playwright con Chromium. Coperti: import → export → import per i tre e
 
 - **Zebra 200 originale contro export:** identico nel simulatore; con zebrash 2.146 punti diversi su circa 127.000.
 - **Datamax originale contro export:** cambia. I font bitmap 7 e 8 diventano font 9; l'app avvisa.
-- **Limite:** un giro completo riuscito prova che editor e import sono coerenti fra loro, non che la stampante legga il codice: A1 lo supera.
+- **Limite:** un giro completo riuscito prova che editor e import sono coerenti fra loro, non che la stampante legga il codice: A1, prima della correzione, lo superava.
 
 ## E. Struttura e interfaccia
 
@@ -69,7 +76,7 @@ Serve Playwright con Chromium. Coperti: import → export → import per i tre e
 
 ## F. Ordine consigliato
 
-1. A1, A2, A3 (codici a barre sbagliati), con C4 e C1 nel simulatore.
+1. ~~A1, A2, A3 e C4~~ (fatto); resta C1 nel simulatore.
 2. Una stampa di prova sulla Citizen: Code 128 `ABC123`, QR modulo 4, testo a 11 e 13 pt. Chiude A1, A4 e A9.
 3. B1 e B2: almeno un avviso per ogni cosa persa.
 4. A5 con bwip-js incorporata, poi A6 e A7.

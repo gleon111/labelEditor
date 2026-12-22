@@ -82,20 +82,56 @@ test('a capo: nessuna riga ZPL oltre 69 e, riunendo le righe, il codice è ident
 test('grafica ~DG spezzata: righe riempite di spazi a 69 danno la stessa bitmap', async () => {
   assert.equal(await page.evaluate(async () => { const s = { w: 60, h: 25 }, c = (await T.app(SAMPLES.zpl300, 'zpl300')).code; return T.diff(await T.sim(c, 'zpl300', s), await T.sim(T.pad(c), 'zpl300', s)); }), 0);
 });
-test('barcode: ^FS non finisce mai su una riga diversa dai dati', TODO('A3'), async () => {
+test('barcode: ^FS non finisce mai su una riga diversa dai dati', async () => {
   const bad = await page.evaluate(() => { const b = []; for (let n = 1; n < 45; n++) if (/\^FD[^^\n]*\n\^FS/.test(T.gen('zpl203', 60, 25, [{ type: 'barcode', sym: 'code128', data: 'A'.repeat(n), h: 8, mod: 0.125, x: 2, y: 2 }]).code)) b.push(n); return b; });
   assert.deepEqual(bad, []);
 });
-test('^FH non resta mai in fondo alla riga', TODO('A3'), async () => {
+test('^FH non resta mai in fondo alla riga', async () => {
   const bad = await page.evaluate(() => { const b = []; for (let n = 1; n < 60; n++) if (/\^FH\n/.test(T.gen('zpl203', 60, 25, [{ type: 'text', text: '^' + 'A'.repeat(n), h: 4, x: 2, y: 2 }]).code)) b.push(n); return b; });
   assert.deepEqual(bad, []);
 });
 
+test('righe riempite di spazi: ^FS mai spezzato e campi identici, per ogni lunghezza', async () => {
+  const bad = await page.evaluate(() => {
+    const bad = [], ops = s => JSON.stringify(Sim._p.parseZPL(s, 203).blocks.filter(b => b.ops.length)[0].ops);
+    for (const x of [2, 20, 150]) for (let n = 1; n < 220; n++) for (const [i, data] of ['A'.repeat(n), '^' + 'b'.repeat(n), '<QTA>' + '_'.repeat(n)].entries()) {
+      const o = [{ type: 'barcode', sym: 'code128', data, h: 8, mod: 0.125, x, y: 8 }, { type: 'text', text: data, h: 4, x, y: 2 }, { type: 'qr', data, mod: 0.25, x, y: 9 }];
+      const c = T.gen('zpl203', 210, 84, o).code, one = T.gen('zpl203', 210, 84, o, { maxCol: 0 }).code, L = c.split('\n');
+      /* la stampante ignora gli a capo ma non gli spazi: si uniscono le righe riempite */
+      const joined = c => c.split('\n').map(l => l.padEnd(69)).join('').replace(/(\^FS|\^XZ|\^XA) +/g, '$1');
+      if (L.some(l => l.length > 69 || /\^F?$/.test(l) || /\^FH$/.test(l)) || ops(joined(c)) !== ops(one)) bad.push([x, n, i]);
+    }
+    return bad;
+  });
+  assert.deepEqual(bad, []);
+});
+
 /* ---------- generatori ---------- */
-test('ZPL Code 128: ">" nei dati va scritto ">0"', TODO('A2'), async () => {
+test('ZPL Code 128: ">" sopravvive a export e import; i codici di subset importati restano intatti', async () => {
+  const r = await page.evaluate(async () => {
+    const o = d => ({ type: 'barcode', sym: 'code128', data: d, h: 8, mod: 0.25, x: 2, y: 2 }), back = async s => (await T.parse(s, 'zpl203')).doc;
+    const a = await back(T.gen('zpl203', 60, 25, [{ ...o('A>5B>'), raw128: false }]).code), raw = [];
+    for (const d of ['>;123456', '>;>8001234>6AB', '>:AB>5123456', '>9AB>6cd']) { const doc = await back('^XA^FO16,16^BY2^BCN,64,N,N,N^FD' + d + '^FS^XZ'), g = Core.generate(doc, 'zpl203', null).code; raw.push([g.includes('^FD' + d + '^FS'), Core.bars(doc.objs[0], 8).total === Sim._p.code128Widths(d, 'N', 2).reduce((x, y) => x + y)]); }
+    return { data: a.objs[0].data, raw, legacy: T.gen('zpl203', 60, 25, [o('>;1234')]).code.includes('^FD>;1234^FS') };
+  });
+  assert.deepEqual(r, { data: 'A>5B>', raw: Array(4).fill([true, true]), legacy: true });
+});
+test('DPL Code 128: dati identici dopo export e import, posizione giusta anche ruotato', async () => {
+  const r = await page.evaluate(async () => {
+    const out = [];
+    for (const data of ['ABC123', 'BX1', 'C12', 'P9', '123456', 'A>5']) for (const auto of [false, true]) for (const rot of [0, 90, 180, 270]) {
+      const objs = [{ type: 'barcode', sym: 'code128', data, auto, raw128: false, h: 5, mod: 0.125, x: 15, y: 1, rot }], c = T.gen('dpl', 60, 25, objs).code, d = Core.parseDPL(c, 203).doc;
+      const s = await T.sim(c, 'dpl', { w: 60, h: 25 }); let x0 = 1e9; s.data.forEach((v, i) => { if (v) x0 = Math.min(x0, i % s.w); });
+      if (d.objs[0].data !== data || Core.generate(d, 'dpl', null).code !== c || Math.abs(x0 - 120) > 2) out.push([data, auto, rot, d.objs[0].data, x0]);
+    }
+    return out;
+  });
+  assert.deepEqual(r, []);
+});
+test('ZPL Code 128: ">" nei dati va scritto ">0"', async () => {
   assert.match(await page.evaluate(() => T.gen('zpl203', 60, 25, [{ type: 'barcode', sym: 'code128', data: 'A>5B', h: 8, mod: 0.25, x: 2, y: 2 }]).code), /\^FDA>05B\^FS/);
 });
-test('DPL Code 128: i dati iniziano con il selettore di subset B', TODO('A1'), async () => {
+test('DPL Code 128: i dati iniziano con il selettore di subset B', async () => {
   assert.match(await page.evaluate(() => T.gen('dpl', 60, 25, [{ type: 'barcode', sym: 'code128', data: 'ABC123', h: 8, mod: 0.25, x: 2, y: 2 }]).code), /^1e\d{13}BABC123$/m);
 });
 test('DPL QR: la posizione non dipende dalla correzione scelta (la stampante usa sempre M)', TODO('A5'), async () => {
@@ -157,7 +193,7 @@ test('simulatore: il QR scende dell\'altezza impostata in ^BY', TODO('C3'), asyn
   const [a, b] = await page.evaluate(async () => { const o = []; for (const by of ['', '^BY2,3,80']) { const r = await T.sim('^XA' + by + '^FO50,50^BQN,2,4^FDMA,HELLO^FS^XZ', 'zpl203', { w: 60, h: 25 }); o.push(Math.floor(r.data.indexOf(1) / r.w)); } return o; });
   assert.deepEqual([a, b], [60, 130]);
 });
-test('simulatore DPL: il primo carattere A/B/C del Code 128 è il subset, non un dato', TODO('C4'), async () => {
+test('simulatore DPL: il primo carattere A/B/C del Code 128 è il subset, non un dato', async () => {
   const n = await page.evaluate(async () => { const o = []; for (const d of ['123456', 'B123456']) { const r = await T.sim('~n\n~L\nD11\n1e4203100200020' + d + '\nQ0001\nE\n', 'dpl', { w: 60, h: 25 }); o.push(r.data.reduce((a, v) => a + v, 0)); } return o; });
   assert.equal(n[1], n[0]);
 });

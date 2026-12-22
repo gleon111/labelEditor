@@ -134,21 +134,21 @@ test('ZPL Code 128: ">" nei dati va scritto ">0"', async () => {
 test('DPL Code 128: i dati iniziano con il selettore di subset B', async () => {
   assert.match(await page.evaluate(() => T.gen('dpl', 60, 25, [{ type: 'barcode', sym: 'code128', data: 'ABC123', h: 8, mod: 0.25, x: 2, y: 2 }]).code), /^1e\d{13}BABC123$/m);
 });
-test('DPL QR: la posizione non dipende dalla correzione scelta (la stampante usa sempre M)', TODO('A5'), async () => {
+test('DPL QR: la posizione non dipende dalla correzione scelta (la stampante usa sempre M)', async () => {
   const [m, h] = await page.evaluate(() => ['M', 'H'].map(ec => T.gen('dpl', 60, 25, [{ type: 'qr', data: 'https://esempio.it/12345', ec, mod: 0.5, x: 2, y: 2 }]).code.match(/^1W1d.*$/m)[0]));
   assert.equal(h, m);
 });
-test('DPL QR senza rete: posizione uguale a quella con la libreria, oppure avviso', TODO('A5'), async () => {
+test('DPL QR senza rete: posizione uguale a quella con la libreria, oppure avviso', async () => {
   const f = () => { const r = T.gen('dpl', 60, 25, [{ type: 'qr', data: 'https://esempio.it/12345', ec: 'M', mod: 0.5, x: 2, y: 2 }]); return { rec: r.code.match(/^1W1d.*$/m)[0], w: r.warnings.length }; };
   const a = await page.evaluate(f), b = await offline.evaluate(f);
   assert.ok(a.rec === b.rec || b.w > 0, a.rec + ' / ' + b.rec);
 });
-test('DPL: larghezza carattere diversa da 100% applicata o segnalata', TODO('A6'), async () => {
+test('DPL: larghezza carattere diversa da 100% applicata o segnalata', async () => {
   const r = await page.evaluate(() => [100, 200].map(wf => T.gen('dpl', 60, 25, [{ type: 'text', text: 'Largo', wf, h: 4, x: 2, y: 2 }])));
   assert.ok(r[0].code !== r[1].code || r[1].warnings.length > 0);
 });
-for (const [dpi, unit, id] of [[203, 'in', 'A7'], [300, 'in', null], [203, 'mm', null], [300, 'mm', 'A7']])
-  test(`DPL ${dpi} dpi ${unit}: immagine larga a fasce senza righe bianche`, id ? TODO(id) : {}, async () => {
+for (const [dpi, unit] of [[203, 'in'], [300, 'in'], [203, 'mm'], [300, 'mm']])
+  test(`DPL ${dpi} dpi ${unit}: immagine larga a fasce senza righe bianche`, async () => {
     const n = await page.evaluate(async ([dplDpi, dplUnit]) => {
       let worst = 0;
       for (let i = 0; i < 20; i++) {
@@ -160,6 +160,43 @@ for (const [dpi, unit, id] of [[203, 'in', 'A7'], [300, 'in', null], [203, 'mm',
     }, [dpi, unit]);
     assert.equal(n, 0);
   });
+test('DPL: le fasce ricompongono la stessa immagine di un invio in un pezzo solo', async () => {
+  const r = await page.evaluate(async () => {
+    const out = [];
+    await Promise.all([[203, 'in'], [300, 'in'], [203, 'mm'], [300, 'mm']].map(async ([dplDpi, dplUnit]) => {
+      const dpi = dplDpi === 300 ? 300 : 203.2;
+      for (const w of [33, 55, 71.3]) for (const x of [0, 1.3, 2.7]) {
+        const o = [{ type: 'ellipse', w, h: 20, t: 1, x, y: 2 }], g = m => T.gen('dpl', 84, 25, o, { dplDpi, dplUnit, maxCol: m }).code, s = c => Sim.run(c, { dpi, size: { w: 84, h: 25 } });
+        const a = g(69); out.push(a.split('\n').every(l => l.length <= 69) && T.diff(await s(a), await s(g(0))) === 0);
+      }
+    }));
+    return out;
+  });
+  assert.deepEqual(r, Array(36).fill(true));
+});
+test('DPL: larghezza 200/50/150% e altezza oltre 72 pt applicate, le altre segnalate, e tornano dall\'import', async () => {
+  const r = await page.evaluate(() => [[200, 4], [50, 4], [150, 4], [130, 4], [100, 40], [100, 4]].map(([wf, h]) => {
+    const g = T.gen('dpl', 210, 84, [{ type: 'text', text: 'X', wf, h, x: 2, y: 2 }]), d = Core.parseDPL(g.code, 203).doc, o = d.objs[0];
+    return [g.code.match(/^19...../m)[0].slice(0, 7), g.warnings.length, o.wf, Math.abs(o.h - h) < 0.4, Core.generate(d, 'dpl', null).code.match(/^19...../m)[0].slice(0, 7)];
+  }));
+  assert.deepEqual(r, [['1921A11', 0, 200, true, '1921A11'], ['1912A06', 0, 50, true, '1912A06'], ['1932A06', 0, 150, true, '1932A06'], ['1911A11', 1, 100, true, '1911A11'], ['1922A57', 0, 100, true, '1922A57'], ['1911A11', 0, 100, true, '1911A11']]);
+});
+test('codici 2D: la libreria incorporata dà le stesse matrici di bwip-js completa', async () => {
+  const full = require('./node_modules/bwip-js/dist/bwip-js.js'), data = ['1', 'https://esempio.it/12345', 'P123-11|Q150|S150', 'Quantità 5 °C €', '0123456789'.repeat(12), 'Ab|'.repeat(80)];
+  const mine = await offline.evaluate(d => d.map(t => ['L', 'M', 'Q', 'H', ''].map(ec => { const m = Core.matrix2D(ec ? { type: 'qr', data: t, ec } : { type: 'dm', data: t }); return [m.n, Array.from(m.pix).join('')]; })), data);
+  data.forEach((t, i) => ['L', 'M', 'Q', 'H', ''].forEach((ec, k) => { const m = ec ? full.raw('qrcode', t, { eclevel: ec })[0] : full.raw('datamatrix', t, {})[0]; assert.deepEqual(mine[i][k], [m.pixx, Array.from(m.pixs).join('')]); }));
+});
+test('esempio dpl: ogni record esportato resta nella stessa riga e colonna dell\'originale', async () => {
+  const r = await page.evaluate(async () => {
+    const pos = c => c.split(/\r?\n/).filter(l => /^[1-4][0-9A-Za-z]{14}/.test(l) && l.slice(15).trim()).map(l => l.slice(7, 15)), num = p => [+p.slice(0, 4), +p.slice(4)];
+    const a = pos(SAMPLES.dpl).map(num), b = pos((await T.app(SAMPLES.dpl, 'dpl203')).code).map(num);
+    return [a.length, b.length, a.filter((p, i) => Math.abs(p[0] - b[i][0]) > 1 || Math.abs(p[1] - b[i][1]) > 1).length];
+  });
+  assert.ok(r[0] > 30); assert.equal(r[1], r[0]); assert.equal(r[2], 0);
+});
+test('codice 2D troppo lungo: avviso', async () => {
+  assert.deepEqual(await page.evaluate(() => ['zpl203', 'dpl'].map(t => T.gen(t, 60, 25, [{ type: 'qr', data: 'x'.repeat(5000), mod: 0.25, x: 1, y: 1 }]).warnings.some(w => /codificabil/.test(w)))), [true, true]);
+});
 test('ZPL: ^BY resta entro 10 punti oppure c\'è un avviso', TODO('A8'), async () => {
   const r = await page.evaluate(() => T.gen('zpl300', 210, 84, [{ type: 'barcode', sym: 'code128', data: '1', h: 8, mod: 1.2, x: 2, y: 2 }]));
   assert.ok(+r.code.match(/\^BY(\d+)/)[1] <= 10 || r.warnings.length);

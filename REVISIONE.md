@@ -2,7 +2,7 @@
 
 22 dicembre 2026.
 
-**Aggiornamento: A1, A2, A3, B1, B2, B3 e C4 sono corretti in `index.html`.** Le tabelle descrivono lo stato prima della correzione; tutto il resto è ancora aperto.
+**Aggiornamento: A1, A2, A3, A5, A6, A7, B1, B2, B3 e C4 sono corretti in `index.html`.** Le tabelle descrivono lo stato prima della correzione; tutto il resto è ancora aperto.
 
 - **A1/C4:** ogni Code 128 DPL ora inizia con `B` (o `C` se «Compatta le cifre» è attivo e i dati sono un numero pari di sole cifre). Import e simulatore applicano la stessa regola. Avviso se i dati contengono `&`. **La regola viene da estratti del manuale: prima della produzione va letto con uno scanner un codice stampato sulla Citizen.**
 - **A2:** `>` viene scritto `>0`. I codici di subset (`>;`, `>5`…) importati da script esistenti restano intatti; nell'editor c'è una casella per scriverli a mano. Con «Compatta le cifre» il `>` resta com'è, con un avviso.
@@ -13,6 +13,10 @@
 - **B2:** `^CI` viene letto dallo script (assente = `^CI0`) e riesportato. `^FH` è decodificato secondo `^CI` (0–13 = tabella 850) e riscritto in esadecimale; il simulatore usa la stessa regola. Con codifiche diverse da UTF-8 l'export avvisa se ci sono accenti scritti in chiaro.
 - **B3:** più etichette nello stesso file vengono ancora unite, ma con avviso.
 - **Effetto sugli esempi:** Zebra 300 esporta `^FB460,1,0,R,0` e `^CI0` (prima posizioni fisse e `^CI28`); Zebra 200 cambia solo in `^CI0`; Datamax è identico. Punti diversi dall'originale secondo zebrash: Zebra 300 da 2.441 a 710, Zebra 200 da 2.146 a 0.
+- **A5:** in DPL misura e posizione del QR usano sempre la correzione M, quella della stampante. bwip-js è incorporata in versione ridotta (solo QR e DataMatrix, 113 KB, stesse matrici della libreria completa): i codici 2D funzionano senza rete. Avviso se un dato non è codificabile. Il file pesa 0,38 MB.
+- **A6:** la larghezza % usa i moltiplicatori del record DPL (100%, 200%, 300%…, 50%, 150%); gli altri valori vanno al più vicino, con avviso. Oltre 72 pt si usa anche il moltiplicatore di altezza. **Che i moltiplicatori valgano per il font 9 viene da estratti del manuale: da confermare in stampa.**
+- **A7:** le fasce usano un passo intero sia in punti sia in unità DPL (per esempio 254 punti = 1,25 pollici a 203 dpi): nel simulatore l'immagine a fasce è identica a quella inviata intera.
+- Dopo A5–A7 l'export dei tre esempi è identico a prima; sul Datamax compare un avviso per tre testi in origine più stretti (80%).
 - **Limiti:** `^FT` può spostare di 1 punto per arrotondamento (esisteva già); un `^FB` su più righe ruotato viene segnalato come da controllare.
 I codici (A1, B1…) sono gli stessi usati in `test/revisione.test.js`.
 
@@ -61,7 +65,7 @@ I codici (A1, B1…) sono gli stessi usati in `test/revisione.test.js`.
 
 ## D. Test
 
-`test/revisione.test.js`: 75 prove, **61 passano**, 14 sono difetti aperti marcati `todo` (falliscono senza bloccare la suite).
+`test/revisione.test.js`: 80 prove, **71 passano**, 9 sono difetti aperti marcati `todo` (falliscono senza bloccare la suite).
 
 ```
 cd test && npm install && npm test
@@ -75,7 +79,7 @@ Serve Playwright con Chromium. Coperti: import → export → import per i tre e
 
 ## E. Struttura e interfaccia
 
-- **bwip-js:** conviene incorporarla, anche per A5. Pesa 1,1 MB: il file passerebbe da 0,24 a circa 1,35 MB.
+- **bwip-js:** fatto, in versione ridotta (sorgente e comando in `test/bwip-ridotto.mjs`).
 - **Moduli e `build.js`:** utile, ma dopo le correzioni A e B e con questi test come rete.
 - **Tastiera:** dopo «Simula stampa» il focus si perde (torna al `body`), e «← Editor» lascia il focus su un bottone nascosto. Gli oggetti non si selezionano da tastiera. `Backspace` con il focus su un bottone qualsiasi **elimina** l'oggetto selezionato. L'area del codice non ha etichetta accessibile.
 - **Documenti:** `CLAUDE_labelEditor.md` non viene letto in automatico (serve il nome `CLAUDE.md`) e rimanda a `HANDOFF.md`, che qui si chiama `HANDOFF_labelEditor.md`.
@@ -83,9 +87,9 @@ Serve Playwright con Chromium. Coperti: import → export → import per i tre e
 ## F. Ordine consigliato
 
 1. ~~A1, A2, A3 e C4~~ (fatto); resta C1 nel simulatore.
-2. Una stampa di prova sulla Citizen: Code 128 `ABC123`, QR modulo 4, testo a 11 e 13 pt. Chiude A1, A4 e A9.
+2. Una stampa di prova sulla Citizen: Code 128 `ABC123`, QR modulo 4, testo a 11 e 13 pt, testo al 200% di larghezza. Chiude A1, A4, A6 e A9.
 3. ~~B1 e B2~~ (fatto).
-4. A5 con bwip-js incorporata, poi A6 e A7.
+4. ~~A5, A6 e A7~~ (fatto). Restano A8, C1, C2, C3 e B4; A4 e A9 dopo la stampa di prova.
 
 ## Fonti DPL (consultate solo come estratti di ricerca)
 

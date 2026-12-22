@@ -51,7 +51,7 @@ I file `build.js`, `test_core.js`, `test_shapes.js` che l'utente aveva allegato 
 - `simui.js`: interfaccia del simulatore (stampanti, area script, misura, animazione, zoom, PNG, griglia). Espone `window.__sim`.
 - Evento `labelsim-open` e bottone "Simula stampa" dell'editor: passano il codice generato al simulatore. Le scorciatoie dell'editor sono disattivate mentre la vista è `sim` (funzione `simOpen()`).
 
-**Dipendenze esterne.** Solo **bwip-js da CDN** per i simboli 2D (QR, DataMatrix) nel simulatore. Offline, i 2D non si disegnano. Font del simulatore incorporati come `@font-face` (`SimMono`, `SimBold`, `SimSans`, woff in base64).
+**Dipendenze esterne.** Nessuna per il funzionamento: **bwip-js** è incorporata in versione ridotta (QR e DataMatrix, vedi `test/bwip-ridotto.mjs`). Dalla rete arrivano solo i font dell'interfaccia. Font del simulatore incorporati come `@font-face` (`SimMono`, `SimBold`, `SimSans`, woff in base64).
 
 **Lingua e persistenza.** Interfaccia in italiano. Il progetto dell'editor si salva/ricarica in un proprio formato; la compatibilità è stata mantenuta tra le versioni.
 
@@ -123,7 +123,7 @@ Due esiti non perfetti, già presenti prima delle ultime modifiche: `appunti_sis
 6. **Mai provato su stampante reale.** Nessuna etichetta è stata stampata e letta.
 7. **A capo a 69 caratteri.** Va verificato che nessuna riga venga spezzata in un punto che cambi il contenuto stampato (dati dentro `^FD`, record DPL, grafica `~DG`/`~I`) una volta che il gestionale ricompone le righe.
 8. **Export `^ADN,18,6` → `^ADN,18,10`** (sezione 5): stessa resa, ma il codice cambia.
-9. **bwip-js da CDN**: senza rete, QR e DataMatrix non compaiono nel simulatore. Valutare di incorporarla.
+9. ~~bwip-js da CDN~~: risolto, incorporata (vedi `REVISIONE.md`).
 10. **Dati dell'azienda nel file.** `index.html` contiene `window.SAMPLES` con i tre esempi dell'utente (etichette reali con codici articolo). Non pubblicare la repo in modo aperto senza averlo deciso.
 11. **Inferenza della misura** quando manca `^LL`: euristica su ingombro dell'inchiostro e suggerimento dell'editor; può sbagliare su etichette molto piene o molto vuote.
 12. **Dot gain** della resa (sezione 7): +11,5% su diagonali sottili; non incide sull'export, solo sull'aspetto.

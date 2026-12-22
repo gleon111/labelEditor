@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "description": "Test di index.html (il file resta autonomo: queste dipendenze servono solo alle prove)",
+  "scripts": { "test": "node --test revisione.test.js" },
+  "devDependencies": { "bwip-js": "4.11.4" }
+}

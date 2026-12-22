@@ -22,7 +22,7 @@ L'utente è sviluppatore (Power BI, RPG su AS/400). Il codice generato finisce s
 | Cosa | Dove |
 |---|---|
 | App finale | `index.html` in questa repo (circa 244 KB, tutto inline: HTML, CSS, JS, font in base64) |
-| Copia pubblicata | artifact claude.ai, slug `d2fdd5a1-600a-4512-a2bc-62c9466223c3`, versione `1795172688-e489`, link `https://claude.ai/artifact/T497PMx22oWpsqzmk86Ms8` (privato dell'utente) |
+| Copia pubblicata | artifact claude.ai, slug `d2fdd5a1-600a-4512-a2bc-62c9466223c3`, versione `1797933854-a7e2`, link `https://claude.ai/artifact/T497PMx22oWpsqzmk86Ms8` (privato dell'utente) |
 | Sorgenti separati (`src/core.js`, `ui.js`, `sim.js`, `simui.js`, `page.html`, `sim.css`, `sim.frag.html`, `build.js`, `assets/*.woff`) | **non esistono più**: erano nel container di lavoro, sostituito a fine sessione |
 | Test (`test_sim.py`, `test_simui.py`, `test_font5.py`, `test_look.py`, `test_core.js`, `test_shapes.js`, `test_wrap.js`, `test_bold.js`, `test_ui*.py`) | **non esistono più**, vedi sezione 8 |
 

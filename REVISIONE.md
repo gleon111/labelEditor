@@ -2,12 +2,18 @@
 
 22 dicembre 2026.
 
-**Aggiornamento: A1, A2, A3 e C4 sono corretti in `index.html`.** Le tabelle descrivono lo stato prima della correzione; tutto il resto è ancora aperto.
+**Aggiornamento: A1, A2, A3, B1, B2, B3 e C4 sono corretti in `index.html`.** Le tabelle descrivono lo stato prima della correzione; tutto il resto è ancora aperto.
 
 - **A1/C4:** ogni Code 128 DPL ora inizia con `B` (o `C` se «Compatta le cifre» è attivo e i dati sono un numero pari di sole cifre). Import e simulatore applicano la stessa regola. Avviso se i dati contengono `&`. **La regola viene da estratti del manuale: prima della produzione va letto con uno scanner un codice stampato sulla Citizen.**
 - **A2:** `>` viene scritto `>0`. I codici di subset (`>;`, `>5`…) importati da script esistenti restano intatti; nell'editor c'è una casella per scriverli a mano. Con «Compatta le cifre» il `>` resta com'è, con un avviso.
 - **A3:** `^FH^FD…^FS` resta unito. Un dato più lungo di una riga viene ancora spezzato (con avviso), ma su righe piene e mai dentro `^FS`.
-- L'export dei tre esempi è identico, carattere per carattere, a prima delle correzioni.
+- Dopo A1–A3 l'export dei tre esempi è identico, carattere per carattere, a prima.
+- **B1, ora conservati:** `^FB` (blocco, righe, allineamento), bianco `W`, `^FR`/`^LRY`, `^A@`, testo sopra le barre, `^FV`, font di `^CF`. Sono anche proprietà modificabili nell'editor. In DPL non esistono o non sono verificati: l'app avvisa.
+- **B1, segnalati con avviso «Non conservato»:** `^SN`, EAN-13 e altri codici non gestiti (saltati, non più trasformati in testo), cifre di controllo automatiche, modo UCC/EAN, `^GS`, `^FN`, `^PM`, `^PO`, `^LS`/`^LT`, font non gestiti e altri. L'elenco resta visibile sopra il codice finché non lo si chiude.
+- **B2:** `^CI` viene letto dallo script (assente = `^CI0`) e riesportato. `^FH` è decodificato secondo `^CI` (0–13 = tabella 850) e riscritto in esadecimale; il simulatore usa la stessa regola. Con codifiche diverse da UTF-8 l'export avvisa se ci sono accenti scritti in chiaro.
+- **B3:** più etichette nello stesso file vengono ancora unite, ma con avviso.
+- **Effetto sugli esempi:** Zebra 300 esporta `^FB460,1,0,R,0` e `^CI0` (prima posizioni fisse e `^CI28`); Zebra 200 cambia solo in `^CI0`; Datamax è identico. Punti diversi dall'originale secondo zebrash: Zebra 300 da 2.441 a 710, Zebra 200 da 2.146 a 0.
+- **Limiti:** `^FT` può spostare di 1 punto per arrotondamento (esisteva già); un `^FB` su più righe ruotato viene segnalato come da controllare.
 I codici (A1, B1…) sono gli stessi usati in `test/revisione.test.js`.
 
 **Come leggere le fonti**
@@ -55,7 +61,7 @@ I codici (A1, B1…) sono gli stessi usati in `test/revisione.test.js`.
 
 ## D. Test
 
-`test/revisione.test.js`: 52 prove, **28 passano**, 24 sono difetti aperti marcati `todo` (falliscono senza bloccare la suite).
+`test/revisione.test.js`: 75 prove, **61 passano**, 14 sono difetti aperti marcati `todo` (falliscono senza bloccare la suite).
 
 ```
 cd test && npm install && npm test
@@ -78,7 +84,7 @@ Serve Playwright con Chromium. Coperti: import → export → import per i tre e
 
 1. ~~A1, A2, A3 e C4~~ (fatto); resta C1 nel simulatore.
 2. Una stampa di prova sulla Citizen: Code 128 `ABC123`, QR modulo 4, testo a 11 e 13 pt. Chiude A1, A4 e A9.
-3. B1 e B2: almeno un avviso per ogni cosa persa.
+3. ~~B1 e B2~~ (fatto).
 4. A5 con bwip-js incorporata, poi A6 e A7.
 
 ## Fonti DPL (consultate solo come estratti di ricerca)

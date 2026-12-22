@@ -166,18 +166,64 @@ test('ZPL: ^BY resta entro 10 punti oppure c\'è un avviso', TODO('A8'), async (
 });
 
 /* ---------- import ---------- */
-const lossy = {
-  '^GB bianco': '^FO10,10^GB200,100,100^FS^FO20,20^GB50,50,50,W^FS', '^FR (negativo)': '^FO10,10^GB200,100,100^FS^FO20,20^FR^A0N,30,30^FDNEG^FS',
-  '^A@ (TrueType)': '^FO10,10^A@N,30,30,E:ARIAL.TTF^FDCiao^FS', '^FB su più righe': '^FO10,10^A0N,30,30^FB200,3,0,L^FDuno due tre quattro cinque sei^FS',
-  '^FB a destra': '^FO10,10^A0N,30,30^FB400,1,0,R^FD12^FS', '^BC testo sopra': '^FO10,50^BY2^BCN,50,Y,Y^FD123^FS', '^BE (EAN-13)': '^FO10,10^BY2^BEN,50,Y^FD123456789012^FS', '^SN': '^FO10,10^A0N,30,30^SN001,1,Y^FS^FO1,1^GB9,9,1^FS'
+const kept = {
+  '^GB bianco': '^FO10,10^GB200,100,100^FS^FO20,20^GB50,50,50,W^FS', '^GB bianco arrotondato': '^FO10,10^GB200,100,100^FS^FO20,20^GB60,50,5,W,4^FS',
+  '^GC e ^GE bianchi': '^FO10,10^GB300,100,100^FS^FO20,20^GC50,5,W^FS^FO100,20^GE90,50,6,W^FS',
+  '^FR (negativo)': '^FO10,10^GB200,100,100^FS^FO20,20^FR^A0N,30,30^FDNEG^FS', '^LRY': '^LRY^FO10,10^GB200,100,100^FS^FO20,20^A0N,30,30^FDNEG^FS^FO20,60^BY2^BCN,30,N^FD12^FS',
+  '^FB su più righe': '^FO10,10^A0N,30,30^FB200,3,4,L,10^FDuno due tre quattro cinque sei^FS', '^FB a destra': '^FO10,10^A0N,30,30^FB400,1,0,R^FD12^FS',
+  '^FB centrato con ^LH': '^LH16,12^FO10,10^ADN,36,20^FB400,2,0,C^FDuno due tre quattro cinque^FS', '^FB con ^FT': '^FT10,120^A0N,32,32^FB200,2,0,R^FDuno due tre quattro^FS',
+  '^FB ruotato': '^FO200,10^A0R,30,30^FB150,1,0,R^FD12^FS^FO100,10^A0B,30,30^FB150,1,0,R^FD12^FS', '^BC testo sopra': '^FO10,50^BY2^BCN,50,Y,Y^FD123^FS',
+  '^B3 e ^B2 testo sopra': '^FO10,50^BY2^B3N,N,50,Y,Y^FD123^FS^FO10,140^B2N,40,Y,Y^FD1234^FS', '^FV': '^FO10,10^A0N,30,30^FVciao^FS^FO10,90^A0N,30,30^FDx^FS', '^CF bitmap': '^CFD,36,20^FO10,10^FDciao^FS'
 };
-for (const k in lossy) test('import: segnala ciò che non sa conservare, ' + k, TODO('B1'), async () => {
-  assert.ok((await page.evaluate(async s => (await T.body(s)).warnings, lossy[k])).length > 0);
+for (const k in kept) test('import: conserva, stessa bitmap dopo export, ' + k, async () => {
+  const r = await page.evaluate(async s => {
+    const src = '^XA' + s + '^XZ', p = await T.parse(src, 'zpl203'), c = Core.generate(p.doc, 'zpl203', null).code, z = { w: 60, h: 25 };
+    return { diff: T.diff(await T.sim(src.replace(/\^FV/g, '^FD'), 'zpl203', z), await T.sim(c, 'zpl203', z)), w: p.warnings, again: Core.generate((await T.parse(c, 'zpl203')).doc, 'zpl203', null).code === c };
+  }, kept[k]);
+  assert.deepEqual(r, { diff: 0, w: [], again: true });
 });
-test('import: ^FH con sequenze UTF-8', TODO('B2'), async () => {
+test('import: nessun avviso falso sull\'esempio Zebra 300 (il blocco finale cancella solo il logo)', async () => {
+  assert.deepEqual(await page.evaluate(async () => (await T.app(SAMPLES.zpl300, 'zpl300')).warnings), []);
+});
+test('import: ^A@ conserva il font TrueType', async () => {
+  assert.match(await page.evaluate(async () => Core.generate((await T.body('^FO16,16^A@N,32,24,E:ARIAL.TTF^FDCiao^FS')).doc, 'zpl203', null).code), /\^FO16,16\^A@N,32,24,E:ARIAL\.TTF\^FDCiao\^FS/);
+});
+test('import: ^FB a destra resta un blocco, quindi segue un testo di lunghezza diversa', async () => {
+  assert.equal((await page.evaluate(async () => (await T.app(SAMPLES.zpl300, 'zpl300')).code)).match(/\^FB460,1,0,R,0\^FD/g).length, 6);
+});
+const LOSS = { '^BE (EAN-13)': '^FO10,10^BY2^BEN,50,Y^FD123456789012^FS', '^SN': '^FO10,10^A0N,30,30^SN001,1,Y^FS', '^GS': '^FO10,10^GSN,30,30^FDA^FS', '^PMY': '^PMY', '^LS': '^LS40', '^B3 con cifra di controllo': '^FO10,10^B3N,Y,40,N^FDAB^FS',
+  '^BC UCC': '^FO10,10^BCN,40,N,N,N,U^FD123^FS', 'font della stampante': '^FO10,10^AVN,80,71^FDX^FS', '^FN': '^FO10,10^A0N,30,30^FN1^FS', 'due etichette': '^FO1,1^A0N,30,30^FDuno^FS^XZ^XA^FO1,1^GB9,9,1^FS', 'due ^CI': '^CI0^FO1,1^A0N,30,30^FDuno^FS^CI28' };
+for (const k in LOSS) test('import: avvisa di ciò che non conserva, ' + k, async () => {
+  const r = await page.evaluate(async s => { const r = await T.body(s + '^FO100,100^A0N,30,30^FDx^FS'); return { w: r.warnings, t: r.doc.objs.map(o => o.text) }; }, LOSS[k]);
+  assert.ok(r.w.some(w => /^Non conservato/.test(w)), JSON.stringify(r)); assert.ok(!r.t.includes('123456789012'));
+});
+test('import: gli avvisi restano visibili nella pagina finché non si chiudono', async () => {
+  const r = await page.evaluate(async () => {
+    document.getElementById('btnImport').click(); document.getElementById('impText').value = '^XA^FO1,1^A0N,30,30^SN001,1,Y^FS^XZ'; document.getElementById('impGo').click();
+    await new Promise(z => setTimeout(z, 400)); __app.add('text'); await new Promise(z => setTimeout(z, 200)); const a = document.getElementById('impWarns')?.textContent || '';
+    document.getElementById('impClose').click(); await new Promise(z => setTimeout(z, 200)); return [a.includes('^SN'), !document.getElementById('impWarns')];
+  });
+  assert.deepEqual(r, [true, true]);
+});
+test('^CI0: _F8 è "°" (tabella 850) e torna esadecimale; il carattere scritto in chiaro resta tale con avviso', async () => {
+  const r = await page.evaluate(async () => {
+    const f = async (s, ci) => { const d = (await T.body(ci + '^FO16,16^A0N,32,32' + s + '^FS')).doc, g = Core.generate(d, 'zpl203', null); return [d.objs[0].text, g.code.match(/\^F[HD].*\^FS/)[0], g.warnings.length]; };
+    return [await f('^FH^FDN_F8', '^CI0'), await f('^FH^FDN_B0', '^CI27'), await f('^FH^FDN_C2_B0', '^CI28'), await f('^FDN°', '^CI0'), await f('^FH\\^FDN\\F8 A_B', '^CI0')];
+  });
+  assert.deepEqual(r, [['N°', '^FH^FDN_F8^FS', 0], ['N°', '^FH^FDN_B0^FS', 0], ['N°', '^FH^FDN_C2_B0^FS', 0], ['N°', '^FDN°^FS', 1], ['N° A_B', '^FH^FDN_F8 A_5FB^FS', 0]]);
+});
+test('DPL: bianco, negativo, testo sopra e blocchi sono segnalati; il blocco a destra resta allineato', async () => {
+  const r = await page.evaluate(async () => {
+    const g = o => T.gen('dpl', 60, 25, [o]), t = { type: 'text', text: 'ABC', h: 3, x: 5, y: 5 };
+    const blk = [0, 90, 180, 270].map(rot => { const d = T.doc('dpl', 60, 60, [{ ...t, rot, fbj: 'L', fbw: 20, fbl: 1 }, { ...t, rot }]); d.objs[1].x = 5; const c = Core.generate(d, 'dpl', null).code.split('\n').filter(l => /^\d911/.test(l)); return c.length; });
+    return [g({ type: 'box', w: 5, h: 5, t: 1, white: true, x: 1, y: 1 }), g({ ...t, rev: true }), g({ type: 'barcode', sym: 'code128', data: '1', h: 5, mod: 0.25, hr: true, hrAbove: true, x: 1, y: 5 }), g({ ...t, fbj: 'R', fbw: 40, fbl: 1 })].map(x => x.warnings.length > 0).concat(blk.every(n => n === 2));
+  });
+  assert.deepEqual(r, [true, true, true, true, true]);
+});
+test('import: ^FH con sequenze UTF-8', async () => {
   assert.equal(await page.evaluate(async () => (await T.body('^CI28^FO10,10^A0N,30,30^FH^FDQuantit_C3_A0^FS')).doc.objs[0].text), 'Quantità');
 });
-test('import: conserva ^CI0', TODO('B2'), async () => {
+test('import: conserva ^CI0', async () => {
   assert.equal(String(await page.evaluate(async () => (await T.body('^CI0^FO10,10^A0N,30,30^FDx^FS')).doc.opts.ci)), '0');
 });
 

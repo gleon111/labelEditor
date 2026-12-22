@@ -57,6 +57,7 @@ canvas#cv{margin:auto;display:block;touch-action:none;flex:none}
 .code{height:34%;min-height:150px;display:flex;flex-direction:column;background:var(--panel)}
 .code-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 12px}
 .code-head h2{margin:0}
+.chip details,details.chip{border-radius:8px}
 .chip{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--warn-soft);color:var(--warn)}
 #code{flex:1;border:0;border-top:1px solid var(--line);border-radius:0;resize:none;font:12.5px/1.45 var(--mono);padding:8px 12px;white-space:pre;overflow:auto;background:var(--panel)}
 .props{background:var(--panel);border-left:1px solid var(--line);padding:12px;overflow:auto;display:flex;flex-direction:column;gap:10px}
@@ -416,9 +417,41 @@ dialog .acts select{width:auto}
     const b = ZBM[o.zfont], hd = Math.max(1, o.h * dpmm), hm = Math.max(1, Math.round(hd / b[0])), wd = hd * (o.wf || 100) / 100, wm = Math.max(1, Math.round(wd / b[1]));
     return { hm, wm, cellH: b[0] * hm, cellW: b[1] * wm, adv: b[2] * wm, cap: b[3] * hm };
   }
+  /* codifica dei caratteri secondo ^CI: 28 = UTF-8, 27 = Windows-1252, 0-13 = tabella 850 */
+  const CP850 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\xAD±‗¾¶§÷¸°¨·¹³²■\xA0';
+  const W1252 = (() => { const t = new Map(); try { const d = new TextDecoder('windows-1252'); for (let b = 128; b < 256; b++) t.set(d.decode(new Uint8Array([b])), b); } catch (e) { /* solo ASCII */ } return t; })();
+  function decodeBytes(bytes, ci) {
+    ci = +ci; const u = new Uint8Array(bytes);
+    if (ci === 28) return new TextDecoder('utf-8').decode(u); if (ci === 27) return new TextDecoder('windows-1252').decode(u);
+    return Array.from(u, b => b < 128 ? String.fromCharCode(b) : CP850[b - 128]).join('');
+  }
+  function encodeChar(c, ci) { /* null = carattere assente dalla tabella */
+    ci = +ci; if (c.charCodeAt(0) < 128) return [c.charCodeAt(0)]; if (ci === 28) return Array.from(new TextEncoder().encode(c));
+    if (ci === 27) return W1252.has(c) ? [W1252.get(c)] : null; const i = CP850.indexOf(c); return i >= 0 ? [128 + i] : null;
+  }
+  /* ^FH: solo le sequenze esadecimali vengono convertite in byte; il resto è già testo */
+  function hexText(s, ch, ci) {
+    const e = ch.replace(/[^\w]/g, '\\$&'), one = new RegExp(e + '([0-9A-Fa-f]{2})', 'g');
+    return s.replace(new RegExp('(?:' + e + '[0-9A-Fa-f]{2})+', 'g'), m => decodeBytes(Array.from(m.matchAll(one), x => parseInt(x[1], 16)), ci));
+  }
+  /* testo semplice: larghezza di una riga in mm */
+  function lineW(t, o, dpmm) {
+    if (o.zfont && ZBM[o.zfont] && o.bold === false) return Math.max(0.5, String(t).length * zbmMult(o, dpmm).adv / dpmm);
+    return Math.max(0.5, textUnits(t) * o.h * (o.wf || 100) / 100);
+  }
+  const cellHmm = (o, dpmm) => o.zfont && ZBM[o.zfont] && o.bold === false ? zbmMult(o, dpmm).cellH / dpmm : o.h;
+  const isBlock = o => o.type === 'text' && !!o.fbj && o.fbw > 0;
+  /* righe di un testo nel sistema non ruotato dell'oggetto: {t, x, y, w} in mm. Con blocco (^FB) va a capo e allinea (larghezze stimate) */
+  function textLines(o, dpmm) {
+    const str = String(o.text); if (!isBlock(o)) return [{ t: str, x: 0, y: 0, w: lineW(str, o, dpmm) }];
+    const max = Math.max(1, Math.round(o.fbl || 1)), step = cellHmm(o, dpmm) + (o.fbs || 0), out = [];
+    for (const para of str.split('\\&')) { let cur = ''; for (const w of para.split(/(?<= )/)) { if (!cur || lineW((cur + w).trimEnd(), o, dpmm) <= o.fbw) cur += w; else { out.push(cur.trimEnd()); cur = w; } } out.push(cur.trimEnd()); }
+    return out.slice(0, max).map((t, i) => { const w = lineW(t, o, dpmm), ind = i ? (o.fbi || 0) : 0; return { t, w, y: i * step, x: o.fbj === 'R' ? o.fbw - w : o.fbj === 'C' ? (o.fbw - w) / 2 : ind }; });
+  }
   function natural(o, dpmm) {
     switch (o.type) {
       case 'text': {
+        if (isBlock(o)) { const c = cellHmm(o, dpmm), l = Math.max(1, Math.round(o.fbl || 1)); return { w: o.fbw, h: l * c + (l - 1) * (o.fbs || 0) }; }
         if (o.zfont && ZBM[o.zfont] && o.bold === false) { const z = zbmMult(o, dpmm), L = String(o.text).length; return { w: Math.max(0.5, L * z.adv / dpmm), h: z.cellH / dpmm }; }
         return { w: Math.max(0.5, textUnits(o.text) * o.h * (o.wf || 100) / 100), h: o.h };
       }
@@ -540,10 +573,11 @@ dialog .acts select{width:auto}
   }
 
   /* ---------- generatore ZPL ---------- */
-  function zplEsc(s) {
-    s = String(s);
-    if (!/[\^~]/.test(s)) return '^FD' + s;
-    return '^FH^FD' + s.replace(/_/g, '_5F').replace(/\^/g, '_5E').replace(/~/g, '_7E');
+  /* ci: se indicato, anche i caratteri non ASCII vanno in esadecimale nella codifica ^CI (il campo originale era scritto così) */
+  function zplEsc(s, ci) {
+    s = String(s); const hx = b => '_' + (b < 16 ? '0' : '') + b.toString(16).toUpperCase(), non = ci != null && /[^\x00-\x7F]/.test(s);
+    if (!/[\^~]/.test(s) && !non) return '^FD' + s;
+    return '^FH^FD' + Array.from(s, c => c === '_' || c === '^' || c === '~' ? hx(c.charCodeAt(0)) : non && c.charCodeAt(0) > 127 ? (encodeChar(c, ci) || [63]).map(hx).join('') : c).join('');
   }
   const ZBM = { A: [9, 5, 6, 6.5], B: [11, 7, 8.4, 8], C: [18, 10, 12, 13], D: [18, 10, 12, 13], E: [28, 15, 18.1, 20.5], F: [26, 13, 15.7, 19], G: [60, 40, 48.1, 44], H: [21, 13, 15.7, 15.5] };
   function genZPL(doc, target, raster) {
@@ -561,50 +595,56 @@ dialog .acts select{width:auto}
     const dg = opts.imgMode !== 'gfa';
     if (dg) imgs.forEach(g => L.push('~DGR:' + g.name + '.GRF,' + g.bm.rowBytes * g.bm.h + ',' + g.bm.rowBytes + ',' + zplCompress(g.bm)));
     L.push('^XA'); L.push('^CI' + opts.ci);
+    const loose = new Set(); /* campi con accenti scritti così come sono */
     for (const o of doc.objs) {
+      const FR = o.rev ? '^FR' : '', col = o.white ? 'W' : 'B', hx = o.hex ? opts.ci : null, val = o.type === 'text' ? o.text : o.data;
+      if (val != null && /[^\x00-\x7F]/.test(val)) { if (!o.hex && +opts.ci !== 28) loose.add(val); if (o.hex && Array.from(String(val)).some(c => !encodeChar(c, opts.ci))) warn.push('"' + val + '": un carattere non esiste in ^CI' + opts.ci + ' e viene stampato come "?".'); }
       const b = bbox(o, dp), r = rotOf(o), X = Math.max(0, d(b.x)), Y = Math.max(0, d(b.y));
       if (o.type === 'text') {
         if (!String(o.text).length) continue;
         const h = Math.max(1, d(o.h)), w = Math.max(1, Math.round(h * (o.wf || 100) / 100));
         let pos;
-        if (r === 180 || r === 270) { const p = baselinePt(b, r, o.h); pos = '^FT' + Math.max(0, d(p.x)) + ',' + Math.max(0, d(p.y)); }
+        if ((r === 180 || r === 270) && !(isBlock(o) && o.fbl > 1)) { const p = baselinePt(b, r, o.h); pos = '^FT' + Math.max(0, d(p.x)) + ',' + Math.max(0, d(p.y)); }
         else pos = '^FO' + X + ',' + Y;
         let fnt = '^A0' + R2Z[r] + ',' + h + ',' + w;
         if (!isBold(o, 'zpl') && o.zfont && ZBM[o.zfont]) { const z = zbmMult(o, dp); fnt = '^A' + o.zfont + R2Z[r] + ',' + z.cellH + ',' + z.cellW; }
         else if (!isBold(o, 'zpl')) {
           const nf = String(opts.zplNormalFont || 'D').trim();
-          if (/[:.]/.test(nf)) fnt = '^A@' + R2Z[r] + ',' + h + ',' + w + ',' + nf.toUpperCase(); /* TrueType nella stampante: dimensioni libere */
+          if (o.ttf) fnt = '^A@' + R2Z[r] + ',' + h + ',' + w + ',' + o.ttf;
+          else if (/[:.]/.test(nf)) fnt = '^A@' + R2Z[r] + ',' + h + ',' + w + ',' + nf.toUpperCase(); /* TrueType nella stampante: dimensioni libere */
           else { const f = (nf[0] || 'D').toUpperCase(), cell = ZBM[f] || ZBM.D, m = Math.max(1, Math.round(h / cell[0])); fnt = '^A' + f + R2Z[r] + ',' + cell[0] * m + ',' + Math.max(1, Math.round(cell[1] * m * (o.wf || 100) / 100)); if (!zWarn.n) { zWarn.n = 1; warn.push('Testo normale su Zebra: font bitmap ' + f + ', altezza a multipli di ' + cell[0] + ' dot (arrotondata). Per dimensioni libere indica un font TrueType della stampante nelle opzioni.'); } }
         }
-        L.push(pos + fnt + zplEsc(o.text) + '^FS');
+        const fb = isBlock(o) ? '^FB' + Math.max(1, d(o.fbw)) + ',' + Math.max(1, Math.round(o.fbl || 1)) + ',' + d(o.fbs || 0) + ',' + o.fbj + ',' + d(o.fbi || 0) : '';
+        L.push(pos + fnt + fb + FR + zplEsc(o.text, hx) + '^FS');
       } else if (o.type === 'barcode') {
-        const m = modDots(o, dp), h = Math.max(1, d(o.h)), f = o.hr ? 'Y' : 'N', z = R2Z[r];
+        const m = modDots(o, dp), h = Math.max(1, d(o.h)), f = o.hr ? 'Y' : 'N', z = R2Z[r], ab = o.hr && o.hrAbove ? 'Y' : 'N';
         let spec;
-        if (o.sym === 'code39') spec = '^BY' + m + ',' + (wideDots(o, dp) / m).toFixed(1) + '^B3' + z + ',N,' + h + ',' + f + ',N';
-        else if (o.sym === 'itf') spec = '^BY' + m + ',' + (wideDots(o, dp) / m).toFixed(1) + '^B2' + z + ',' + h + ',' + f + ',N,N';
-        else spec = '^BY' + m + '^BC' + z + ',' + h + ',' + f + ',N,N' + (o.auto ? ',A' : '');
-        L.push('^FO' + X + ',' + Y + spec + zplEsc(o.sym === 'code39' ? String(o.data).toUpperCase() : o.sym === 'code128' && !o.auto && !isRaw128(o) ? String(o.data).replace(/>/g, '>0') : o.data) + '^FS');
+        if (o.sym === 'code39') spec = '^BY' + m + ',' + (wideDots(o, dp) / m).toFixed(1) + '^B3' + z + ',N,' + h + ',' + f + ',' + ab;
+        else if (o.sym === 'itf') spec = '^BY' + m + ',' + (wideDots(o, dp) / m).toFixed(1) + '^B2' + z + ',' + h + ',' + f + ',' + ab + ',N';
+        else spec = '^BY' + m + '^BC' + z + ',' + h + ',' + f + ',' + ab + ',N' + (o.auto ? ',A' : '');
+        L.push('^FO' + X + ',' + Y + spec + FR + zplEsc(o.sym === 'code39' ? String(o.data).toUpperCase() : o.sym === 'code128' && !o.auto && !isRaw128(o) ? String(o.data).replace(/>/g, '>0') : o.data, hx) + '^FS');
         if (o.sym === 'code128' && o.auto && /[>]/.test(o.data)) warn.push('Code 128 con «Compatta le cifre» e il carattere ">" nei dati: caso non verificato su stampante. Togli la compattazione oppure prova a leggere il codice stampato.');
       } else if (o.type === 'qr') {
         const m = Math.min(100, modDots(o, dp));
-        L.push('^FO' + X + ',' + Math.max(0, Y - 10) + '^BQN,2,' + m + zplEsc((o.ec || 'M') + 'A,' + o.data) + '^FS');
+        L.push('^FO' + X + ',' + Math.max(0, Y - 10) + '^BQN,2,' + m + FR + zplEsc((o.ec || 'M') + 'A,' + o.data, hx) + '^FS');
       } else if (o.type === 'dm') {
-        L.push('^FO' + X + ',' + Y + '^BXN,' + modDots(o, dp) + ',200' + zplEsc(o.data) + '^FS');
+        L.push('^FO' + X + ',' + Y + '^BXN,' + modDots(o, dp) + ',200' + FR + zplEsc(o.data, hx) + '^FS');
       } else if (o.type === 'box') {
         const w = Math.max(1, d(o.w)), h = Math.max(1, d(o.h));
         const t = o.fill ? Math.min(w, h) : Math.max(1, Math.min(d(o.t || 0.3), Math.min(w, h)));
         const rr = Math.min(8, Math.max(0, Math.round(o.rad || 0)));
-        L.push('^FO' + X + ',' + Y + '^GB' + w + ',' + h + ',' + t + (rr ? ',B,' + rr : '') + '^FS');
+        L.push('^FO' + X + ',' + Y + FR + '^GB' + w + ',' + h + ',' + t + (rr ? ',' + col + ',' + rr : o.white ? ',W' : '') + '^FS');
       } else if (o.type === 'ellipse') {
         const w = Math.max(3, d(o.w)), h = Math.max(3, d(o.h)), mn = Math.min(w, h);
         const t = o.fill ? Math.ceil(mn / 2) : Math.max(2, Math.min(d(o.t || 0.3), Math.ceil(mn / 2)));
-        L.push('^FO' + X + ',' + Y + (w === h ? '^GC' + w + ',' + t + ',B' : '^GE' + w + ',' + h + ',' + t + ',B') + '^FS');
+        L.push('^FO' + X + ',' + Y + FR + (w === h ? '^GC' + w + ',' + t : '^GE' + w + ',' + h + ',' + t) + ',' + col + '^FS');
       } else if (o.type === 'image') {
         const g = imgs.find(v => v.o === o); if (!g) continue;
-        if (dg) L.push('^FO' + X + ',' + Y + '^XGR:' + g.name + '.GRF,1,1^FS');
-        else { const tot = g.bm.rowBytes * g.bm.h; L.push('^FO' + X + ',' + Y + '^GFA,' + tot + ',' + tot + ',' + g.bm.rowBytes + ',' + zplCompress(g.bm) + '^FS'); }
+        if (dg) L.push('^FO' + X + ',' + Y + FR + '^XGR:' + g.name + '.GRF,1,1^FS');
+        else { const tot = g.bm.rowBytes * g.bm.h; L.push('^FO' + X + ',' + Y + FR + '^GFA,' + tot + ',' + tot + ',' + g.bm.rowBytes + ',' + zplCompress(g.bm) + '^FS'); }
       }
     }
+    if (loose.size) warn.push('Con ^CI' + opts.ci + ' le lettere accentate e simboli come ° dipendono da come il gestionale invia il file (' + loose.size + ' campi, es. "' + Array.from(loose)[0] + '"). Controlla la stampa di quei caratteri.');
     const q = String(opts.qty || '1').trim();
     L.push('^PQ' + (/^\d+$/.test(q) ? q.padStart(4, '0') : q) + ',0,1,Y');
     L.push('^XZ');
@@ -647,10 +687,7 @@ dialog .acts select{width:auto}
       return out;
     };
     const placeStripes = (st, pt) => st.forEach(s2 => rec.push('1Y11000' + pos({ x: pt.x + s2.dx / dp, y: pt.y }) + s2.name));
-    for (const o of doc.objs) {
-      const b = bbox(o, dp), r = rotOf(o);
-      if (o.type === 'text') {
-        if (!String(o.text).length) continue;
+    const textRec = (o, b, r) => {
         const pt = Math.min(72, Math.max(4, Math.round(o.h / 25.4 * 72)));
         const bp = baselinePt(b, r, o.h), hd = R2D[r] + '911' + (/^[A-Za-z]$/.test(o.dplF || '') ? o.dplF : 'A') + String(pt).padStart(2, '0');
         rec.push(hd + pos(bp) + o.text);
@@ -658,7 +695,24 @@ dialog .acts select{width:auto}
           const k = Math.max(mm ? 0.1 : 0.254, Math.round(o.h * dp / 18) / dp); rec.push(hd + pos({ x: bp.x + k, y: bp.y + k }) + o.text);
           if (!boldWarned) { boldWarned = true; warn.push('Grassetto su Datamax: il testo viene stampato due volte, sfalsato di ' + (mm ? '0,1 mm' : '1/100 di pollice') + ' (il font 9 "A" è normale).'); }
         }
-      } else if (o.type === 'barcode') {
+    };
+    for (const o of doc.objs) {
+      const b = bbox(o, dp), r = rotOf(o);
+      const lost = m => warn.push('Datamax: ' + m);
+      if (o.white) { lost('un elemento bianco (cancella ciò che sta sotto) non è disponibile e non viene inviato.'); continue; }
+      if (o.rev) lost('la stampa in negativo di "' + (o.text || o.data || o.type) + '" non è disponibile: esce in nero.');
+      if (o.type === 'barcode' && o.hr && o.hrAbove) lost('il testo di "' + o.data + '" va sotto le barre, non sopra.');
+      if (o.type === 'text') {
+        if (!String(o.text).length) continue;
+        if (isBlock(o)) { /* nessun ^FB in DPL: una riga per record, in posizione fissa */
+          const n = natural(o, dp), H1 = cellHmm(o, dp);
+          for (const k of textLines(o, dp)) { if (!k.t) continue; const at = r === 90 ? { x: b.x + n.h - k.y - H1, y: b.y + k.x } : r === 180 ? { x: b.x + n.w - k.x - k.w, y: b.y + n.h - k.y - H1 } : r === 270 ? { x: b.x + k.y, y: b.y + n.w - k.x - k.w } : { x: b.x + k.x, y: b.y + k.y };
+            const one = Object.assign({}, o, { text: k.t, fbj: '' }); textRec(one, bbox(Object.assign(one, at), dp), r); }
+          if (o.fbj !== 'L' || o.fbl > 1) lost('il blocco di testo "' + o.text + '" diventa righe in posizione fissa, con larghezze stimate. Se il testo cambia, l\'allineamento non segue.');
+        } else textRec(o, b, r);
+        continue;
+      }
+      if (o.type === 'barcode') {
         const n = modDots(o, dp), t = { code128: 'e', code39: 'a', itf: 'd' }[o.sym] || 'e';
         const w = o.sym === 'code128' ? n * 2 : wideDots(o, dp);
         if (o.sym === 'code128') {
@@ -837,8 +891,11 @@ dialog .acts select{width:auto}
       toks.push({ p: m[1], cmd, arg });
     }
     const gfx = {}; let lh = [0, 0], fw = 'N', pw = 0, ll = 0;
-    let f = null; const reset = () => { f = { pos: null, ft: false, font: null, bc: null, fb: null, fh: false, data: null }; };
-    let by = { m: 2, r: 3, h: 10 }, cf = { h: 15, w: 0 }; reset();
+    let f = null; const reset = () => { f = { pos: null, ft: false, font: null, bc: null, fb: null, fh: '', fr: false, bad: '', data: null }; };
+    let by = { m: 2, r: 3, h: 10 }, cf = { h: 15, w: 0 }, lr = false, ci = 0, printed = 0, more = false; reset();
+    const cis = new Set(), miss = new Set(), miss1 = m => miss.add(m);
+    const LOST = { GS: 'simbolo', SN: 0, FN: 'campo variabile', DF: 'formato memorizzato', XF: 'formato richiamato', IM: 'immagine in memoria', IL: 'immagine in memoria', SF: 'campo serializzato', FP: 'direzione del testo', MU: 'unità di misura', CW: 'alias di font', FC: 'data e ora', TO: 0 };
+    const SYMB = { B0: 'Aztec', BO: 'Aztec', B1: 'Code 11', B4: 'Code 49', B5: 'Planet', B7: 'PDF417', B8: 'EAN-8', B9: 'UPC-E', BA: 'Code 93', BB: 'Codablock', BD: 'MaxiCode', BE: 'EAN-13', BF: 'MicroPDF417', BI: 'Industrial 2 of 5', BJ: 'Standard 2 of 5', BK: 'Codabar', BL: 'LOGMARS', BM: 'MSI', BP: 'Plessey', BR: 'GS1 DataBar', BS: 'estensione UPC/EAN', BT: 'TLC39', BU: 'UPC-A', BZ: 'POSTNET' };
     const num = (s, dflt) => { const v = parseFloat(s); return isFinite(v) ? v : dflt; };
     const place = (o, nw, nh, rot, isText) => {
       let tl;
@@ -848,7 +905,8 @@ dialog .acts select{width:auto}
         if (isText) { const u = UP[rot]; tl = topLeftFromCorner({ x: px - u[0] * BASE * nh, y: py - u[1] * BASE * nh }, rot, nw, nh); }
         else tl = topLeftFromCorner({ x: px, y: py }, rot, nw, nh);
       } else tl = { x: px, y: py };
-      o.x = r2(tl.x); o.y = r2(tl.y); doc.objs.push(o);
+      if (f.fr || lr) o.rev = true;
+      o.x = r2(tl.x); o.y = r2(tl.y); doc.objs.push(o); printed++; if (more) miss1('più etichette nello stesso file: sono state unite in una sola');
     };
     for (const t of toks) {
       const a = t.arg.replace(/[\r\n]+/g, ''), p = a.split(',');
@@ -857,60 +915,80 @@ dialog .acts select{width:auto}
         continue;
       }
       switch (t.cmd) {
-        case 'XA': reset(); break;
+        case 'XA': reset(); if (printed) more = true; break;
+        case 'CI': ci = num(p[0], 0); break;
+        case 'LR': lr = /^Y/i.test(p[0]); break;
+        case 'FR': f.fr = true; break;
+        case 'PM': if (/^Y/i.test(p[0])) miss1('^PM (stampa speculare)'); break;
+        case 'PO': if (/^I/i.test(p[0])) miss1('^PO (etichetta capovolta)'); break;
+        case 'LS': case 'LT': if (num(p[0], 0)) miss1('^' + t.cmd + ' (spostamento dell\'etichetta)'); break;
+        case 'SN': f.data = p[0]; miss1('^SN: il numero progressivo "' + p[0] + '" diventa testo fisso'); break;
         case 'LH': lh = [num(p[0], 0), num(p[1], 0)]; break;
         case 'PW': pw = num(p[0], 0); break;
         case 'LL': ll = num(p[0], 0); break;
         case 'FW': fw = (p[0] || 'N').toUpperCase()[0]; break;
-        case 'CF': cf = { h: num(p[1], cf.h), w: num(p[2], 0) }; break;
+        case 'CF': cf = { id: (p[0] || cf.id || '0').trim().toUpperCase()[0], h: num(p[1], cf.h), w: num(p[2], 0) }; break;
         case 'FO': f.pos = [num(p[0], 0), num(p[1], 0)]; f.ft = false; break;
         case 'FT': f.pos = [num(p[0], 0), num(p[1], 0)]; f.ft = true; break;
         case 'A': { const o = (a[1] || '').toUpperCase(); const q = a.slice(a.indexOf(',') + 1).split(','); const has = a.indexOf(',') >= 0; f.font = { id: (a[0] || '0').toUpperCase(), o: Z2R[o] != null ? o : fw, h: has ? num(q[0], cf.h) : cf.h, w: has ? num(q[1], 0) : 0 }; break; }
-        case 'FB': f.fb = { w: num(p[0], 0), al: (p[3] || 'L').toUpperCase() }; break;
-        case 'FH': f.fh = true; break;
+        case 'FB': f.fb = { w: num(p[0], 0), l: Math.max(1, num(p[1], 1)), s: num(p[2], 0), al: (p[3] || 'L').trim().toUpperCase()[0], i: num(p[4], 0) }; break;
+        case 'A@': { const o = (p[0] || '').trim().toUpperCase()[0]; f.font = { id: '@', ttf: (p[3] || '').trim(), o: Z2R[o] != null ? o : fw, h: num(p[1], cf.h), w: num(p[2], 0) }; if (!f.font.ttf) miss1('^A@ senza nome del font'); break; }
+        case 'FH': f.fh = a.trim()[0] || '_'; break;
         case 'BY': by = { m: num(p[0], by.m), r: num(p[1], by.r), h: num(p[2], by.h) }; break;
-        case 'BC': f.bc = { sym: 'code128', o: p[0] || fw, h: num(p[1], by.h), hr: (p[2] || 'Y').toUpperCase() !== 'N', auto: (p[5] || '').toUpperCase() === 'A' }; break;
-        case 'B3': f.bc = { sym: 'code39', o: p[0] || fw, h: num(p[2], by.h), hr: (p[3] || 'Y').toUpperCase() !== 'N' }; break;
-        case 'B2': f.bc = { sym: 'itf', o: p[0] || fw, h: num(p[1], by.h), hr: (p[2] || 'Y').toUpperCase() !== 'N' }; break;
+        case 'BC': f.bc = { sym: 'code128', o: p[0] || fw, h: num(p[1], by.h), hr: (p[2] || 'Y').toUpperCase() !== 'N', above: /^Y/i.test(p[3] || ''), auto: /^A/i.test(p[5] || '') }; if (/^[UD]/i.test(p[5] || '') || /^Y/i.test(p[4] || '')) miss1('^BC in modo UCC/EAN: cifra di controllo e FNC1 automatici'); break;
+        case 'B3': f.bc = { sym: 'code39', o: p[0] || fw, h: num(p[2], by.h), hr: (p[3] || 'Y').toUpperCase() !== 'N', above: /^Y/i.test(p[4] || '') }; if (/^Y/i.test(p[1] || '')) miss1('^B3 con cifra di controllo automatica'); break;
+        case 'B2': f.bc = { sym: 'itf', o: p[0] || fw, h: num(p[1], by.h), hr: (p[2] || 'Y').toUpperCase() !== 'N', above: /^Y/i.test(p[3] || '') }; if (/^Y/i.test(p[4] || '')) miss1('^B2 con cifra di controllo automatica'); break;
         case 'BQ': f.bc = { sym: 'qr', mag: num(p[2], 2) }; break;
         case 'BX': f.bc = { sym: 'dm', mag: num(p[1], 3) }; break;
         case 'GB': { let t2 = num(p[2], 1), w = Math.max(num(p[0], t2), t2), h = Math.max(num(p[1], t2), t2);
-          const o = { id: nid(), type: 'box', w: r2(mm(w)), h: r2(mm(h)), t: r2(mm(t2)), fill: t2 >= Math.min(w, h) }; const rr = Math.min(8, Math.max(0, Math.round(num(p[4], 0)))); if (rr) o.rad = rr; place(o, o.w, o.h, 0, false); break; }
-        case 'GC': { const dd = Math.max(3, num(p[0], 3)), t2 = Math.max(1, num(p[1], 1)); const o = { id: nid(), type: 'ellipse', w: r2(mm(dd)), h: r2(mm(dd)), t: r2(mm(Math.min(t2, dd / 2))), fill: t2 >= dd / 2, circ: true }; place(o, o.w, o.h, 0, false); break; }
-        case 'GE': { const w = Math.max(3, num(p[0], 3)), h = Math.max(3, num(p[1], 3)), t2 = Math.max(1, num(p[2], 1)); const o = { id: nid(), type: 'ellipse', w: r2(mm(w)), h: r2(mm(h)), t: r2(mm(Math.min(t2, Math.min(w, h) / 2))), fill: t2 >= Math.min(w, h) / 2, circ: w === h }; place(o, o.w, o.h, 0, false); break; }
+          const o = { id: nid(), type: 'box', w: r2(mm(w)), h: r2(mm(h)), t: r2(mm(t2)), fill: t2 >= Math.min(w, h) }; if (/^W/i.test(p[3] || '')) o.white = true; const rr = Math.min(8, Math.max(0, Math.round(num(p[4], 0)))); if (rr) o.rad = rr; place(o, o.w, o.h, 0, false); break; }
+        case 'GC': { const dd = Math.max(3, num(p[0], 3)), t2 = Math.max(1, num(p[1], 1)); const o = { id: nid(), type: 'ellipse', w: r2(mm(dd)), h: r2(mm(dd)), t: r2(mm(Math.min(t2, dd / 2))), fill: t2 >= dd / 2, circ: true }; if (/^W/i.test(p[2] || '')) o.white = true; place(o, o.w, o.h, 0, false); break; }
+        case 'GE': { const w = Math.max(3, num(p[0], 3)), h = Math.max(3, num(p[1], 3)), t2 = Math.max(1, num(p[2], 1)); const o = { id: nid(), type: 'ellipse', w: r2(mm(w)), h: r2(mm(h)), t: r2(mm(Math.min(t2, Math.min(w, h) / 2))), fill: t2 >= Math.min(w, h) / 2, circ: w === h }; if (/^W/i.test(p[3] || '')) o.white = true; place(o, o.w, o.h, 0, false); break; }
         case 'GD': warn.push('^GD (linea diagonale) non supportata: ignorata.'); break;
         case 'GF': { const mm2 = /^A,(\d+),(\d+),(\d+),([\s\S]*)$/i.exec(t.arg.trim()); if (mm2) { try { const bm = await decodeGraphic(mm2[4], +mm2[3], +mm2[2]); const o = { id: nid(), type: 'image', name: 'IMG', w: r2(mm(bm.w)), ar: bm.h / bm.w, thr: 128, inv: false, rot: 0, bits: bm }; place(o, o.w, o.w * o.ar, 0, false); } catch (e) { warn.push('Grafica ^GF non decodificata.'); } } else warn.push('^GF non ASCII: ignorata.'); break; }
         case 'XG': { const n = (p[0] || '').replace(/^[A-Z]:/i, '').replace(/\.GRF$/i, '').toUpperCase(), bm = gfx[n]; if (bm) { const o = { id: nid(), type: 'image', name: n, w: r2(mm(bm.w * num(p[1], 1))), ar: bm.h / bm.w, thr: 128, inv: false, rot: 0, bits: bm }; place(o, o.w, o.w * o.ar, 0, false); } else warn.push('Grafica ' + n + ' non trovata nel file.'); break; }
         case 'PQ': doc.opts.qty = (p[0] || '1').replace(/^0+(?=\d)/, ''); break;
-        case 'FD': f.data = f.fh ? t.arg.replace(/[\r\n]+/g, '').replace(/_([0-9A-Fa-f]{2})/g, (s, h) => String.fromCharCode(parseInt(h, 16))) : t.arg.replace(/[\r\n]+/g, ''); break;
+        case 'FV': case 'FD': { const raw = t.arg.replace(/[\r\n]+/g, ''); f.data = f.fh ? hexText(raw, f.fh, ci) : raw; f.hex = f.data !== raw && /[^\x00-\x7F]/.test(f.data); cis.add(ci); break; }
         case 'FS': {
+          const n0 = doc.objs.length;
           if (f.data != null) {
-            if (f.bc) {
+            if (f.bad) miss1(f.bad + ' "' + f.data + '": codice a barre non disponibile nell\'editor, saltato');
+            else if (f.bc) {
               const b = f.bc, rot = Z2R[(b.o || 'N').toUpperCase()[0]] || 0;
               if (b.sym === 'qr') { const mq = /^([HQML])[AM],/.exec(f.data); const o = { id: nid(), type: 'qr', data: mq ? f.data.slice(3) : f.data, ec: mq ? mq[1] : 'M', mod: r2(b.mag / dp) }; const s = natural(o, dp).w; f.pos = f.pos ? [f.pos[0], f.pos[1] + (f.ft ? 0 : 10)] : [0, 10]; place(o, s, s, 0, false); }
               else if (b.sym === 'dm') { const o = { id: nid(), type: 'dm', data: f.data, mod: r2(b.mag / dp) }; const s = natural(o, dp).w; place(o, s, s, 0, false); }
-              else { const o = { id: nid(), type: 'barcode', sym: b.sym, data: f.data, h: r2(mm(b.h)), mod: r2(by.m / dp), ratio: by.r, hr: b.hr, auto: !!b.auto, rot };
+              else { const o = { id: nid(), type: 'barcode', sym: b.sym, data: f.data, h: r2(mm(b.h)), mod: r2(by.m / dp), ratio: by.r, hr: b.hr, auto: !!b.auto, rot }; if (b.above) o.hrAbove = true;
                 if (b.sym === 'code128' && !b.auto) { const s = f.data.replace(/^>:/, ''); o.raw128 = />(?!0)/.test(s); if (!o.raw128) o.data = s.replace(/>0/g, '>'); } const n = natural(o, dp); place(o, n.w, n.h, rot, false); }
             } else if (f.data.trim().length) {
-              const ft = f.font || { o: fw, h: cf.h, w: cf.w }, rot = Z2R[ft.o] || 0;
+              const ft = f.font || { id: cf.id, o: fw, h: cf.h, w: cf.w }, rot = Z2R[ft.o] || 0;
               const o = { id: nid(), type: 'text', text: f.data.replace(/\s+$/, ''), h: r2(mm(ft.h)), wf: ft.w ? Math.round(ft.w / ft.h * 100) : 100, rot };
               if (ft.id && ZBM[ft.id]) { /* font bitmap A–H: celle intere, passo fisso (non è il font 0!) */
                 const zb = ZBM[ft.id], hm = Math.max(1, Math.round((ft.h || zb[0]) / zb[0])), wm = ft.w ? Math.max(1, Math.round(ft.w / zb[1])) : hm;
                 o.zfont = ft.id; o.bold = false; o.h = r2(mm(zb[0] * hm)); o.wf = Math.round(zb[1] * wm / (zb[0] * hm) * 100);
-              } else if (ft.id && ft.id !== '0') o.bold = false;
+              } else if (ft.id === '@') { o.bold = false; if (ft.ttf) o.ttf = ft.ttf; }
+              else if (ft.id && ft.id !== '0') { o.bold = false; miss1('font ' + ft.id + ' della stampante: sostituito con il font normale'); }
+              if (f.fb && f.fb.w > 0) {
+                Object.assign(o, { fbw: r2(mm(f.fb.w)), fbl: f.fb.l, fbs: r2(mm(f.fb.s)), fbi: r2(mm(f.fb.i)), fbj: 'LCRJ'.includes(f.fb.al) ? f.fb.al : 'L' });
+                if (f.fb.l > 1 && rot) miss1('blocco ^FB su più righe ruotato: controlla la posizione di "' + o.text + '"');
+              }
               const n = natural(o, dp);
-              if (f.fb && f.fb.w && f.fb.al !== 'L' && f.fb.al !== 'J') { // giustificazione nel blocco
-                const extra = mm(f.fb.w) - n.w, sh = f.fb.al === 'R' ? extra : extra / 2, dir = { 0: [1, 0], 90: [0, 1], 180: [-1, 0], 270: [0, -1] }[rot];
-                f.pos = [f.pos[0] + dir[0] * sh * dp, f.pos[1] + dir[1] * sh * dp];
+              if (f.ft && isBlock(o)) { /* ^FT: l'ancora è la linea di base dell'ultima riga prevista dal blocco */
+                const c = cellHmm(o, dp), u = UP[rot], px = mm(f.pos ? f.pos[0] + lh[0] : 0), py = mm(f.pos ? f.pos[1] + lh[1] : 0), tl = topLeftFromCorner({ x: px - u[0] * BASE * c, y: py - u[1] * BASE * c }, rot, n.w, n.h);
+                f.ft = false; f.pos = [tl.x * dp - lh[0], tl.y * dp - lh[1]];
               }
               place(o, n.w, n.h, rot, true);
             }
           }
-          const keep = f.pos; reset(); void keep; break;
+          if (f.hex && doc.objs.length > n0) doc.objs[doc.objs.length - 1].hex = true;
+          reset(); break;
         }
-        default: break;
+        default:
+          if (SYMB[t.cmd]) f.bad = SYMB[t.cmd] + ' (^' + t.cmd + ')';
+          else if (LOST[t.cmd]) miss1('^' + t.cmd + ' (' + LOST[t.cmd] + ')');
       }
     }
+    if (cis.size) doc.opts.ci = String(Array.from(cis).pop()); if (cis.size > 1) miss1('codifiche ^CI diverse nello stesso file: esportate tutte come ^CI' + doc.opts.ci);
+    for (const m of miss) warn.push('Non conservato: ' + m + '.');
     fitLabel(doc, dp, pw ? mm(pw) : 0, ll ? mm(ll) : 0);
     return { doc, warnings: warn };
   }
@@ -1011,7 +1089,7 @@ dialog .acts select{width:auto}
 
   function detect(src) { return /\^XA/i.test(src) ? 'zpl' : /^[~\x02]L\s*$/m.test(src) ? 'dpl' : null; }
 
-  const api = { isRaw128, zbmMult, ZBM, isBold, trimBox, areaAvg, imageBits, wrapZPL, TARGETS, dpmmOf, defaultOpts, newDoc, textUnits, c128codes, bars, modDots, wideDots, matrix2D, setProvider2D, natural, rotOf, bbox, corner, baselinePt,
+  const api = { textLines, isBlock, hexText, isRaw128, zbmMult, ZBM, isBold, trimBox, areaAvg, imageBits, wrapZPL, TARGETS, dpmmOf, defaultOpts, newDoc, textUnits, c128codes, bars, modDots, wideDots, matrix2D, setProvider2D, natural, rotOf, bbox, corner, baselinePt,
     zplCompress, zplDecompress, decodeGraphic, rasterShape, genZPL, genDPL, generate, parseZPL, parseDPL, detect, nid, ZPL_HEADER, DPL_HEADERS, dplHeaderFor, C128, BASE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);
@@ -1121,17 +1199,18 @@ dialog .acts select{width:auto}
   function drawObj(o, d) {
     const b = C.bbox(o, d), n = C.natural(o, d), rot = C.rotOf(o);
     ctx.save(); ctx.translate(b.x + b.w / 2, b.y + b.h / 2); ctx.rotate(rot * Math.PI / 180); ctx.translate(-n.w / 2, -n.h / 2); ctx.fillStyle = '#000';
+    if (o.white) ctx.fillStyle = '#fff'; else if (o.rev) { ctx.globalCompositeOperation = 'difference'; ctx.fillStyle = '#fff'; } /* negativo: inverte ciò che sta sotto */
     if (o.type === 'text' && o.zfont && o.bold === false && C.ZBM[o.zfont]) { /* font bitmap Zebra: passo fisso, celle intere */
       const z = C.zbmMult(o, d); ctx.font = '400 ' + (z.cap / d / 0.7) + 'px "IBM Plex Mono","DejaVu Sans Mono",Consolas,monospace'; ctx.textBaseline = 'alphabetic';
-      const m = ctx.measureText('M').width || 1, sx = (z.adv / d) / m, str = String(o.text);
-      for (let i = 0; i < str.length; i++) { ctx.save(); ctx.translate(i * z.adv / d, (1 + z.cap) / d); ctx.scale(sx, 1); ctx.fillText(str[i], 0, 0); ctx.restore(); }
+      const m = ctx.measureText('M').width || 1, sx = (z.adv / d) / m;
+      for (const k of C.textLines(o, d)) for (let i = 0, str = k.t; i < str.length; i++) { ctx.save(); ctx.translate(k.x + i * z.adv / d, k.y + (1 + z.cap) / d); ctx.scale(sx, 1); ctx.fillText(str[i], 0, 0); ctx.restore(); }
     } else if (o.type === 'text') {
       ctx.font = (C.isBold(o, lang()) ? '700 10px "Roboto Condensed","Arial Narrow",Arial,sans-serif' : '400 10px "Roboto",Arial,Helvetica,sans-serif'); ctx.textBaseline = 'alphabetic';
-      const mw = ctx.measureText(o.text).width || 1, sy = o.h * 1.055 / 10; ctx.scale(n.w / mw, sy); ctx.fillText(o.text, 0, (1 - C.BASE) * o.h / sy);
+      const sy = o.h * 1.055 / 10; for (const k of C.textLines(o, d)) { const mw = ctx.measureText(k.t).width || 1; ctx.save(); ctx.translate(k.x, k.y); ctx.scale(k.w / mw, sy); ctx.fillText(k.t, 0, (1 - C.BASE) * o.h / sy); ctx.restore(); }
     } else if (o.type === 'barcode') {
       const bs = C.bars(o, d).w; let x = 0;
       for (let i = 0; i < bs.length; i++) { if (i % 2 === 0) ctx.fillRect(x / d, 0, bs[i] / d, n.h); x += bs[i]; }
-      if (o.hr) { ctx.font = '2.6px "IBM Plex Mono",monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(o.sym === 'code39' ? String(o.data).toUpperCase() : o.data, n.w / 2, n.h + 0.4); }
+      if (o.hr) { ctx.font = '2.6px "IBM Plex Mono",monospace'; ctx.textAlign = 'center'; ctx.textBaseline = o.hrAbove ? 'bottom' : 'top'; ctx.fillText(o.sym === 'code39' ? String(o.data).toUpperCase() : o.data, n.w / 2, o.hrAbove ? -0.4 : n.h + 0.4); }
     } else if (o.type === 'qr' || o.type === 'dm') {
       const m = C.matrix2D(o), c = n.w / m.n;
       if (m.pix) { for (let y = 0; y < m.n; y++) for (let x = 0; x < m.n; x++) if (m.pix[y * m.n + x]) ctx.fillRect(x * c, y * c, c + 0.01, c + 0.01); }
@@ -1160,20 +1239,21 @@ dialog .acts select{width:auto}
   }
 
   /* ---- codice ---- */
+  let impWarns = []; /* cosa non è stato conservato nell'ultima importazione: resta visibile finché non lo si chiude */
   let codeTimer = 0, lastGen = { code: '', warnings: [] };
   function gen(target) { return C.generate(doc, target || doc.target, raster); }
   function refreshCode() { clearTimeout(codeTimer); codeTimer = setTimeout(() => {
     try { lastGen = gen(); } catch (e) { lastGen = { code: '', warnings: ['Errore nella generazione: ' + e.message] }; }
     $('code').value = lastGen.code;
     $('codeTitle').textContent = 'Codice ' + (lang() === 'dpl' ? 'DPL' : 'ZPL') + ' · ' + C.TARGETS[doc.target].label;
-    $('warns').innerHTML = lastGen.warnings.map(w => '<span class="chip">' + esc(w) + '</span>').join(' ');
+    $('warns').innerHTML = (impWarns.length ? '<details class="chip" id="impWarns" open><summary>Importazione: ' + impWarns.length + (impWarns.length === 1 ? ' avviso' : ' avvisi') + ' <button type="button" id="impClose" aria-label="Chiudi gli avvisi di importazione">✕</button></summary>' + impWarns.map(w => '<div>' + esc(w) + '</div>').join('') + '</details> ' : '') + lastGen.warnings.map(w => '<span class="chip">' + esc(w) + '</span>').join(' ');
   }, 80); }
 
   /* ---- stato, annulla ---- */
   function persist() { try { localStorage.setItem(LS, JSON.stringify(doc)); } catch (e) { /* spazio non disponibile */ } }
   function commit() { const s = JSON.stringify(doc); if (hist[hi] === s) return; hist = hist.slice(0, hi + 1); hist.push(s); if (hist.length > 120) hist.shift(); hi = hist.length - 1; persist(); refreshCode(); syncBar(); }
   function restore(i) { if (i < 0 || i >= hist.length) return; hi = i; doc = JSON.parse(hist[hi]); if (!cur()) sel = null; persist(); loadAll().then(() => { draw(); refreshCode(); }); syncBar(); renderProps(); draw(); refreshCode(); }
-  function setDoc(d, keepHist) { doc = d; doc.opts = Object.assign(C.defaultOpts(), doc.opts || {}); sel = null; if (!keepHist) { hist = []; hi = -1; } commit(); syncBar(); renderProps(); fit(); loadAll().then(() => { draw(); refreshCode(); }); }
+  function setDoc(d, keepHist, w) { impWarns = w || []; doc = d; doc.opts = Object.assign(C.defaultOpts(), doc.opts || {}); sel = null; if (!keepHist) { hist = []; hi = -1; } commit(); syncBar(); renderProps(); fit(); loadAll().then(() => { draw(); refreshCode(); }); }
   function syncBar() {
     document.querySelectorAll('[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === doc.target)));
     if (document.activeElement !== $('lw')) $('lw').value = doc.label.w; if (document.activeElement !== $('lh')) $('lh').value = doc.label.h;
@@ -1185,13 +1265,14 @@ dialog .acts select{width:auto}
 
   /* ---- pannello proprietà ---- */
   const SYMS = [['code128', 'Code 128'], ['code39', 'Code 39'], ['itf', 'Interleaved 2 of 5']];
+  const NEG = 'Negativo: bianco sul nero (^FR, solo Zebra)', WHITE = 'Bianco: cancella ciò che sta sotto (solo Zebra)';
   const FIELDS = {
-    text: [['text', 'Testo', 'text'], ['h', 'Altezza carattere (mm)', 'num', 0.1], ['wf', 'Larghezza carattere (%)', 'num', 5], ['bold', 'Grassetto (Zebra: font 0 è già grassetto · Datamax: doppia stampa)', 'chk']],
-    barcode: [['sym', 'Simbologia', 'sel', SYMS], ['data', 'Dati', 'text'], ['h', 'Altezza barre (mm)', 'num', 0.5], ['mod', 'Barra stretta (mm)', 'num', 0.05], ['ratio', 'Rapporto larga/stretta', 'num', 0.1, o => o.sym !== 'code128'], ['hr', 'Testo in chiaro sotto le barre', 'chk'], ['auto', 'Compatta le cifre (subset C automatico)', 'chk', null, o => o.sym === 'code128'], ['raw128', 'I dati contengono codici di subset Zebra (>; >5 >6 …)', 'chk', null, o => o.sym === 'code128' && !o.auto]],
+    text: [['text', 'Testo', 'text'], ['h', 'Altezza carattere (mm)', 'num', 0.1], ['wf', 'Larghezza carattere (%)', 'num', 5], ['bold', 'Grassetto (Zebra: font 0 è già grassetto · Datamax: doppia stampa)', 'chk'], ['fbj', 'Allineamento in un blocco (^FB)', 'sel', [['', 'Nessun blocco'], ['L', 'Sinistra'], ['C', 'Centro'], ['R', 'Destra'], ['J', 'Giustificato']]], ['fbw', 'Larghezza blocco (mm)', 'num', 0.5, C.isBlock], ['fbl', 'Righe massime', 'num', 1, C.isBlock], ['rev', NEG, 'chk']],
+    barcode: [['sym', 'Simbologia', 'sel', SYMS], ['data', 'Dati', 'text'], ['h', 'Altezza barre (mm)', 'num', 0.5], ['mod', 'Barra stretta (mm)', 'num', 0.05], ['ratio', 'Rapporto larga/stretta', 'num', 0.1, o => o.sym !== 'code128'], ['hr', 'Testo in chiaro', 'chk'], ['hrAbove', 'Testo sopra le barre (solo Zebra)', 'chk', null, o => o.hr], ['auto', 'Compatta le cifre (subset C automatico)', 'chk', null, o => o.sym === 'code128'], ['raw128', 'I dati contengono codici di subset Zebra (>; >5 >6 …)', 'chk', null, o => o.sym === 'code128' && !o.auto]],
     qr: [['data', 'Dati', 'text'], ['mod', 'Lato modulo (mm)', 'num', 0.05], ['ec', 'Correzione errori', 'sel', [['L', 'L · 7%'], ['M', 'M · 15%'], ['Q', 'Q · 25%'], ['H', 'H · 30%']]]],
     dm: [['data', 'Dati', 'text'], ['mod', 'Lato modulo (mm)', 'num', 0.05]],
-    box: [['w', 'Larghezza (mm)', 'num', 0.5], ['h', 'Altezza (mm)', 'num', 0.5], ['t', 'Spessore bordo (mm)', 'num', 0.1, o => !o.fill], ['rad', 'Angoli arrotondati (0 vivi, 8 massimo)', 'num', 1], ['fill', 'Pieno (linea o blocco nero)', 'chk']],
-    ellipse: [['w', 'Diametro (mm)', 'num', 0.5, o => o.circ], ['w', 'Larghezza (mm)', 'num', 0.5, o => !o.circ], ['h', 'Altezza (mm)', 'num', 0.5, o => !o.circ], ['t', 'Spessore bordo (mm)', 'num', 0.1, o => !o.fill], ['fill', 'Pieno', 'chk'], ['circ', 'Cerchio (larghezza = altezza)', 'chk']],
+    box: [['w', 'Larghezza (mm)', 'num', 0.5], ['h', 'Altezza (mm)', 'num', 0.5], ['t', 'Spessore bordo (mm)', 'num', 0.1, o => !o.fill], ['rad', 'Angoli arrotondati (0 vivi, 8 massimo)', 'num', 1], ['fill', 'Pieno (linea o blocco)', 'chk'], ['white', WHITE, 'chk'], ['rev', NEG, 'chk']],
+    ellipse: [['w', 'Diametro (mm)', 'num', 0.5, o => o.circ], ['w', 'Larghezza (mm)', 'num', 0.5, o => !o.circ], ['h', 'Altezza (mm)', 'num', 0.5, o => !o.circ], ['t', 'Spessore bordo (mm)', 'num', 0.1, o => !o.fill], ['fill', 'Pieno', 'chk'], ['circ', 'Cerchio (larghezza = altezza)', 'chk'], ['white', WHITE, 'chk'], ['rev', NEG, 'chk']],
     image: [['name', 'Nome sulla stampante (max 8)', 'text'], ['w', 'Larghezza (mm)', 'num', 0.5], ['trim', 'Ritaglia i margini bianchi (più grande a parità di spazio)', 'chk'], ['thr', 'Soglia bianco/nero (più alta = più nero)', 'range'], ['edge', 'Bordi', 'sel', [['hard', 'Netti (consigliato per loghi)'], ['soft', 'Morbidi (diffusione errore)']]], ['inv', 'Inverti bianco e nero', 'chk']]
   };
   const NAMES = { text: 'Testo', barcode: 'Barcode', qr: 'QR Code', dm: 'DataMatrix', box: 'Rettangolo / linea', ellipse: 'Cerchio / ellisse', image: 'Logo' };
@@ -1231,7 +1312,7 @@ dialog .acts select{width:auto}
       h += field('maxCol', 'Caratteri massimi per riga di codice (0 = nessun limite)', 'num', 1, op.maxCol == null ? 69 : op.maxCol, 'o_');
       if (lang() === 'zpl') {
         h += '<hr><h2>Opzioni Zebra</h2>';
-        h += field('ci', 'Codifica caratteri', 'sel', [['28', '^CI28 · UTF-8'], ['27', '^CI27 · Windows-1252'], ['0', '^CI0 · USA (come negli esempi)']], op.ci, 'o_');
+        h += field('ci', 'Codifica caratteri', 'sel', [['28', '^CI28 · UTF-8'], ['27', '^CI27 · Windows-1252'], ['0', '^CI0 · USA (come negli esempi)']].concat(['28', '27', '0'].includes(String(op.ci)) ? [] : [[op.ci, '^CI' + op.ci + ' (dallo script)']]), op.ci, 'o_');
         h += field('zplNormalFont', 'Font per il testo NON grassetto: D = bitmap incorporato (altezza a gradini) oppure TrueType della stampante, es. E:ARIAL.TTF', 'text', null, op.zplNormalFont || 'D', 'o_');
         h += field('imgMode', 'Loghi', 'sel', [['dg', '~DG + ^XG (come negli esempi)'], ['gfa', '^GFA dentro l\'etichetta']], op.imgMode, 'o_');
         h += field('delImg', 'Cancella i loghi dalla memoria dopo la stampa (^ID)', 'chk', null, op.delImg, 'o_');
@@ -1258,13 +1339,13 @@ dialog .acts select{width:auto}
     const o = cur(); if (!o) return;
     let v;
     if (e.type === 'checkbox') v = e.checked;
-    else if (e.type === 'number' || e.type === 'range' || k === 'rot') { v = parseFloat(e.value); if (!isFinite(v)) return; if (['h', 'w', 'mod', 't', 'wf'].includes(k) && v <= 0) return; if (k === 'ratio') v = Math.min(3, Math.max(2, v)); if (k === 'rad') v = Math.min(8, Math.max(0, Math.round(v))); }
+    else if (e.type === 'number' || e.type === 'range' || k === 'rot') { v = parseFloat(e.value); if (!isFinite(v)) return; if (['h', 'w', 'mod', 't', 'wf', 'fbw', 'fbl'].includes(k) && v <= 0) return; if (k === 'ratio') v = Math.min(3, Math.max(2, v)); if (k === 'rad') v = Math.min(8, Math.max(0, Math.round(v))); }
     else v = e.value;
     if (k === 'rot') { const b = C.bbox(o, dp()), cx = b.x + b.w / 2, cy = b.y + b.h / 2; o.rot = v; const nb = C.bbox(o, dp()); o.x = r2(Math.max(0, cx - nb.w / 2)); o.y = r2(Math.max(0, cy - nb.h / 2)); }
-    else o[k] = v;
+    else { if (k === 'fbj' && v && !(o.fbw > 0)) { o.fbw = r2(C.natural(o, dp()).w); o.fbl = o.fbl || 1; } o[k] = v; }
     if (o.type === 'ellipse' && o.circ && (k === 'w' || k === 'h' || k === 'circ')) { if (k === 'h') o.w = o.h; else o.h = o.w; }
     if (k === 'trim' && o.type === 'image') { const b0 = C.bbox(o, dp()); syncAspect(o); }
-    if (k === 'sym' || k === 'auto' || k === 'fill' || k === 'rot' || k === 'circ' || k === 'trim') renderProps(); else refreshVals();
+    if (k === 'sym' || k === 'hr' || k === 'fbj' || k === 'auto' || k === 'fill' || k === 'rot' || k === 'circ' || k === 'trim') renderProps(); else refreshVals();
     draw(); commitSoon();
   });
   let ct = 0; function commitSoon() { refreshCode(); clearTimeout(ct); ct = setTimeout(commit, 400); }
@@ -1355,7 +1436,7 @@ dialog .acts select{width:auto}
   });
   function resize(o, bw, bh, d, ev) {
     const sw = (o.rot === 90 || o.rot === 270) && o.type !== 'box', nw = sw ? bh : bw, nh = sw ? bw : bh; // dimensioni nel sistema dell'oggetto
-    if (o.type === 'text') o.h = r2(Math.max(1, nh));
+    if (o.type === 'text') { if (C.isBlock(o)) { const l = Math.max(1, Math.round(o.fbl || 1)); o.fbw = Math.max(1, snap(nw, ev)); o.h = r2(Math.max(1, (nh - (l - 1) * (o.fbs || 0)) / l)); } else o.h = r2(Math.max(1, nh)); }
     else if (o.type === 'barcode') { o.h = Math.max(1, snap(nh, ev)); const dots = C.bars(Object.assign({}, o, { mod: 1 / d }), d).total; o.mod = r2(Math.max(1, Math.round(nw * d / dots)) / d); }
     else if (o.type === 'qr' || o.type === 'dm') { const n = C.matrix2D(o).n; o.mod = r2(Math.max(1, Math.round(Math.max(nw, nh) * d / n)) / d); }
     else if (o.type === 'box') { o.w = Math.max(0.2, snap(bw, ev)); o.h = Math.max(0.2, snap(bh, ev)); }
@@ -1387,7 +1468,7 @@ dialog .acts select{width:auto}
   $('labelName').addEventListener('input', e => { doc.name = e.target.value; commitSoon(); });
   $('undo').addEventListener('click', () => restore(hi - 1)); $('redo').addEventListener('click', () => restore(hi + 1));
   $('zin').addEventListener('click', () => { S = Math.min(24, S * 1.25); draw(); }); $('zout').addEventListener('click', () => { S = Math.max(1, S / 1.25); draw(); }); $('zfit').addEventListener('click', fit);
-  $('btnNew').addEventListener('click', () => { const d = C.newDoc(); d.target = doc.target; d.label = { w: doc.label.w, h: doc.label.h }; d.opts = doc.opts; doc = d; sel = null; renderProps(); draw(); commit(); toast('Etichetta svuotata. Annulla per tornare indietro.'); });
+  $('btnNew').addEventListener('click', () => { const d = C.newDoc(); d.target = doc.target; d.label = { w: doc.label.w, h: doc.label.h }; d.opts = doc.opts; doc = d; impWarns = []; sel = null; renderProps(); draw(); commit(); toast('Etichetta svuotata. Annulla per tornare indietro.'); });
 
   /* ---- appunti: copia, taglia, incolla ---- */
   const MARK = 'LABELDESIGNER:', TXT = ['text', 'number', 'search', 'email', 'url', 'tel', 'password']; let clip = null, pasteN = 0;
@@ -1441,6 +1522,7 @@ dialog .acts select{width:auto}
   $('btnSave').addEventListener('click', () => saveFile(fileBase() + '_progetto.json', JSON.stringify(doc)));
   $('btnOpen').addEventListener('click', () => $('fileProj').click());
   $('fileProj').addEventListener('change', ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; f.text().then(t => { try { const d = JSON.parse(t); if (!d.label || !Array.isArray(d.objs)) throw 0; setDoc(d, true); toast('Progetto aperto.'); } catch (e) { toast('Questo file non è un progetto del designer.'); } }); });
+  $('warns').addEventListener('click', ev => { if (ev.target.id === 'impClose') { ev.preventDefault(); impWarns = []; refreshCode(); } });
   $('btnCopy').addEventListener('click', async () => {
     const t = gen().code.replace(/\n/g, '\r\n');
     try { await navigator.clipboard.writeText(t); toast('Codice copiato negli appunti.'); }
@@ -1462,7 +1544,7 @@ dialog .acts select{width:auto}
     res.doc.name = doc.name; return res;
   }
   $('impGo').addEventListener('click', async () => {
-    try { const res = await importCode($('impText').value, $('impFmt').value); setDoc(res.doc, true); dlg.close(); toast('Importati ' + res.doc.objs.length + ' elementi' + (res.warnings.length ? ' · ' + res.warnings.length + ' avvisi: ' + res.warnings[0] : '') + '.'); }
+    try { const res = await importCode($('impText').value, $('impFmt').value); setDoc(res.doc, true, res.warnings); dlg.close(); toast('Importati ' + res.doc.objs.length + ' elementi' + (res.warnings.length ? ' · ' + res.warnings.length + ' avvisi, elencati sopra il codice' : '') + '.'); }
     catch (e) { toast(e.message || 'Importazione non riuscita.'); }
   });
 
@@ -1632,7 +1714,7 @@ dialog .acts select{width:auto}
     let blk = null, fld = null;
     const newBlk = () => ({ ops: [], qty: 1, ptr: 0 });
     const newFld = () => ({ font: null, fb: null, fr: false, hex: false, data: null, bc: null, shape: null, gf: null, xg: null, rot: null });
-    const hexDecode = (s) => { if (!s.length) return s; const bytes = []; const ch = st.fh; for (let i = 0; i < s.length; i++) { if (s[i] === ch && /^[0-9A-Fa-f]{2}$/.test(s.substr(i + 1, 2))) { bytes.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; } else bytes.push(...Array.from(new TextEncoder().encode(s[i]))); } return st.ci === 28 || st.ci === 0 ? new TextDecoder(st.ci === 28 ? 'utf-8' : 'windows-1252').decode(new Uint8Array(bytes)) : new TextDecoder('latin1').decode(new Uint8Array(bytes)); };
+    const hexDecode = (s) => Core.hexText(s, st.fh, st.ci);
     const finalize = () => {
       if (!blk || !fld) return;
       const f = fld, pos = Object.assign({}, st.pos), base = { x: pos.x + st.lhx, y: pos.y + st.lhy + st.lt, ft: pos.ft, fr: f.fr || st.lr };
@@ -1754,7 +1836,7 @@ dialog .acts select{width:auto}
       let sum = 0; for (let j = 0; j < SS; j++) { let q = ((y * SS + j) * BW * SS + x * SS) * 4 + 3; for (let i = 0; i < SS; i++, q += 4) sum += big[q]; }
       o[y * W + x] = sum / area >= INK_T ? 1 : 0;
     }
-    return { w: W, h: H, data: o, base: fs.capTop + fs.cap };
+    return { w: W, h: H, data: o, base: fs.capTop + fs.cap + (op.fb && op.fb.w ? (op.fb.l - 1) * lineH : 0) }; /* ^FT + ^FB: ancora sull'ultima riga prevista */
   }
   function wrapLines(fs, str, fb) {
     const raw = str.split(/\\&|\r?\n/);
